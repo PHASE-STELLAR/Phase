@@ -1,13 +1,5 @@
+import { describe, it, vi } from "vitest"
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
-import { tmpdir } from "node:os"
-import path from "node:path"
-
-const scratch = mkdtempSync(path.join(tmpdir(), "phase-mcp-test-"))
-process.env.PHASE_DATA_DIR = scratch
-process.env.PHASE_DATA_ROOT = scratch
-process.env.NEXT_PUBLIC_FEATURE_PHASE_152 = "1"
-process.env.FEATURE_PHASE_152 = "1"
 
 import {
   listMcpTools,
@@ -15,6 +7,15 @@ import {
   handleMcpRpc,
 } from "@/lib/mcp-server"
 import { getSecurityCounter, resetSecurityCounters } from "@/lib/security-counters"
+
+const { scratch } = vi.hoisted(() => {
+  const scratch = process.env.PHASE_SERVER_DATA_DIR as string
+  process.env.PHASE_DATA_DIR = scratch
+  process.env.PHASE_DATA_ROOT = scratch
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_152 = "1"
+  process.env.FEATURE_PHASE_152 = "1"
+  return { scratch }
+})
 
 function testToolList() {
   resetSecurityCounters()
@@ -67,5 +68,7 @@ async function testRpcDispatch() {
   assert.ok(errRes.error)
 }
 
-testToolList()
-testRpcDispatch()
+describe("mcp-server", () => {
+  it("tool list", testToolList)
+  it("rpc dispatch", testRpcDispatch)
+})

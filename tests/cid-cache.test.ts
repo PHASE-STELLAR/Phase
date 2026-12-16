@@ -1,11 +1,9 @@
+import { describe, it, vi } from "vitest"
 /**
  * phase-119: CID content-addressing cache with integrity checks — tests
- * Run: npx tsx tests/cid-cache.test.ts
+ * Run: npx vitest run tests/cid-cache.test.ts
  */
 import assert from "node:assert/strict"
-
-process.env.NEXT_PUBLIC_FEATURE_PHASE_119 = "1"
-process.env.FEATURE_PHASE_119 = "1"
 
 import {
   validateCid,
@@ -18,6 +16,11 @@ import {
   CidIntegrityError,
   isPhase119Enabled,
 } from "@/lib/cid-cache"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_119 = "1"
+  process.env.FEATURE_PHASE_119 = "1"
+})
 
 async function testCidValidation() {
   assert.equal(validateCid("QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG"), true)
@@ -104,19 +107,12 @@ async function testFlag() {
   console.log("✓ flag enabled")
 }
 
-async function main() {
-  console.log("=== phase-119 tests ===")
-  await testCidValidation()
-  await testSha256()
-  await testCacheRoundTrip()
-  await testIntegrityTamper()
-  await testExpectedShaOnSet()
-  await testInvalidCidThrows()
-  await testFlag()
-  console.log("=== phase-119 all passed ===")
-}
-
-main().catch((e) => {
-  console.error("phase-119 test failed:", e)
-  process.exit(1)
+describe("cid-cache", () => {
+  it("cid validation", testCidValidation)
+  it("sha256", testSha256)
+  it("cache round trip", testCacheRoundTrip)
+  it("integrity tamper", testIntegrityTamper)
+  it("expected sha on set", testExpectedShaOnSet)
+  it("invalid cid throws", testInvalidCidThrows)
+  it("flag", testFlag)
 })

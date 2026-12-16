@@ -12,15 +12,23 @@ import {
   Keypair,
   Networks,
   Operation,
-  StrKey,
   TransactionBuilder,
 } from "@stellar/stellar-sdk"
 import {
+  assertSep29MemoSatisfied,
   horizonTransactionResultCode,
+  parseClassicPaymentMemo,
   readClassicWalletStatus,
+  resolveClassicPaymentDestination,
+  toStellarMemo,
   type ClassicLiqAsset,
   type ClassicLiqWalletStatus,
+  type ClassicPaymentDestination,
+  type ClassicPaymentMemo,
 } from "@/lib/classic-liq"
+import { ClassicDestinationError } from "@/lib/phase-error-taxonomy"
+import { parseClassicAccountAddress } from "@/lib/stellar-address"
+import { serverLog } from "@/lib/server-logger"
 import {
   ensureTrustlineBeforeClassicPayment,
   logHorizonSubmitError,
@@ -121,12 +129,19 @@ async function releaseClassicFundClaim(wallet: string): Promise<void> {
   })
 }
 
+function destinationErrorResponse(e: ClassicDestinationError) {
+  return NextResponse.json(
+    { error: e.message, code: e.code, userMessageKey: e.descriptor.userMessageKey },
+    { status: e.code === "MEMO_REQUIRED" ? 422 : 400 },
+  )
+}
+
 export async function GET(req: NextRequest) {
   const config = readClassicAssetConfig()
   const wallet = req.nextUrl.searchParams.get("walletAddress")?.trim() ?? null
   if (!config) {
     const flowAsset = resolvePhaserLiqClassicAsset()
-    if (wallet && StrKey.isValidEd25519PublicKey(wallet)) {
+    if (wallet && parseClassicAccountAddress(wallet)) {
       try {
         const status = await walletStatus(wallet, flowAsset)
         return NextResponse.json({
@@ -161,13 +176,14 @@ export async function GET(req: NextRequest) {
       bootstrapAmount: config.amount,
     })
   }
-  if (!StrKey.isValidEd25519PublicKey(wallet)) {
+  const parsedWallet = parseClassicAccountAddress(wallet)
+  if (!parsedWallet) {
     return NextResponse.json({ error: "walletAddress inválida." }, { status: 400 })
   }
   try {
     const status = await walletStatus(wallet, config.asset)
     const claims = await readClassicClaims()
-    const fundedAt = claims[wallet]?.classicFundAt ?? null
+    const fundedAt = claims[parsedWallet.baseAccount]?.classicFundAt ?? null
     return NextResponse.json({
       enabled: true,
       asset: config.asset,
@@ -194,17 +210,25 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  let body: { walletAddress?: string; userAddress?: string }
+  let body: { walletAddress?: string; userAddress?: string; memo?: unknown; memoType?: unknown }
   try {
-    body = (await req.json()) as { walletAddress?: string; userAddress?: string }
+    body = (await req.json()) as { walletAddress?: string; userAddress?: string; memo?: unknown; memoType?: unknown }
   } catch {
     return NextResponse.json({ error: "JSON inválido." }, { status: 400 })
   }
 
-  const wallet = (body.walletAddress ?? body.userAddress)?.trim()
-  if (!wallet || !StrKey.isValidEd25519PublicKey(wallet)) {
-    return NextResponse.json({ error: "walletAddress debe ser cuenta Stellar G válida." }, { status: 400 })
+  // CAP-27: `destination` keeps the exact M... (and its muxedId) for the Horizon
+  // payment; `wallet` is the base G... used for identity, compliance and claims.
+  let destination: ClassicPaymentDestination
+  let memo: ClassicPaymentMemo | null
+  try {
+    destination = resolveClassicPaymentDestination(body.walletAddress ?? body.userAddress)
+    memo = parseClassicPaymentMemo(body.memo, body.memoType ?? "text")
+  } catch (e) {
+    if (e instanceof ClassicDestinationError) return destinationErrorResponse(e)
+    throw e
   }
+  const wallet = destination.baseAccount
 
   const complianceBlock = await complianceGate(wallet, decimalToStroops(config.amount), "bootstrap")
   if (complianceBlock) return complianceBlock
@@ -216,6 +240,14 @@ export async function POST(req: NextRequest) {
       { status: 412 },
     )
   }
+  // SEP-0029: block pre-signing instead of losing funds in an omnibus pool.
+  try {
+    assertSep29MemoSatisfied(destination, status.memoRequired, memo)
+  } catch (e) {
+    if (e instanceof ClassicDestinationError) return destinationErrorResponse(e)
+    throw e
+  }
+
   const trustOk = await ensureTrustlineBeforeClassicPayment(wallet, config.asset)
   if (!trustOk.ok) {
     return NextResponse.json(
@@ -245,28 +277,38 @@ export async function POST(req: NextRequest) {
     const server = new Horizon.Server(HORIZON_URL)
     const source = await server.loadAccount(config.issuerKp.publicKey())
     const asset = new Asset(config.asset.code, config.asset.issuer)
-    const tx = new TransactionBuilder(source, {
+    const builder = new TransactionBuilder(source, {
       fee: BASE_FEE,
       networkPassphrase: Networks.TESTNET,
     })
       .addOperation(
         Operation.payment({
-          destination: wallet,
+          destination: destination.address,
           asset,
           amount: config.amount,
         }),
       )
       .setTimeout(30)
-      .build()
+    if (memo) builder.addMemo(toStellarMemo(memo))
+    const tx = builder.build()
     tx.sign(config.issuerKp)
     const submit = await server.submitTransaction(tx)
     submittedHash = submit.hash
+    serverLog.info("[classic-liq] bootstrap payout submitted", {
+      hash: submit.hash,
+      destination: destination.address,
+      baseAccount: destination.baseAccount,
+      muxedId: destination.muxedId,
+      memoType: memo?.type ?? null,
+    })
     recordTaxEvent({ eventKey: `bootstrap:${submit.hash}`, wallet, kind: "reward", asset: `${config.asset.code}:${config.asset.issuer}`, amountStroops: decimalToStroops(config.amount), txHash: submit.hash, occurredAt: Date.now(), verified: true })
     return NextResponse.json({
       ok: true,
       hash: submit.hash,
       asset: config.asset,
       amount: config.amount,
+      destination: destination.address,
+      muxedId: destination.muxedId,
     })
   } catch (e) {
     if (submittedHash) return NextResponse.json({ pending: true, hash: submittedHash, code: "REPORTING_RECONCILIATION_REQUIRED" }, { status: 202 })

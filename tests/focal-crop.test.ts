@@ -1,6 +1,7 @@
+import { describe, it } from "vitest"
 /**
  * Focal crop and responsive image variant generator (Spike 688 / phase-142) — tests
- * Run: npx tsx tests/focal-crop.test.ts
+ * Run: npx vitest run tests/focal-crop.test.ts
  */
 import assert from "node:assert/strict";
 import {
@@ -99,23 +100,11 @@ function testGenerateArtifactVariants() {
   assert.ok(variants.og.crop.height <= 2048);
 }
 
-async function main() {
-  testNormalization();
-  console.log("✓ normalizeFocalPoint clamps within bounds");
-  testKeywordEstimation();
-  console.log("✓ estimateFocalPointFromKeywords identifies subject cues");
-  testSquareCropFromLandscape();
-  console.log("✓ calculateFocalCrop centers and clamps landscape to square");
-  testBannerCropFromSquare();
-  console.log("✓ calculateFocalCrop centers and clamps square to banner");
-  testUrlBuildingAndParsing();
-  console.log("✓ buildVariantUrl and parseTransformParams preserve parameters");
-  testGenerateArtifactVariants();
-  console.log("✓ generateArtifactVariants produces complete multi-aspect set");
-  console.log("\nAll focal-crop tests passed.");
-}
-
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+describe("focal-crop", () => {
+  it("normalization", testNormalization)
+  it("keyword estimation", testKeywordEstimation)
+  it("square crop from landscape", testSquareCropFromLandscape)
+  it("banner crop from square", testBannerCropFromSquare)
+  it("url building and parsing", testUrlBuildingAndParsing)
+  it("generate artifact variants", testGenerateArtifactVariants)
+})

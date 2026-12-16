@@ -1,13 +1,5 @@
+import { describe, it, vi } from "vitest"
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
-import { tmpdir } from "node:os"
-import path from "node:path"
-
-const scratch = mkdtempSync(path.join(tmpdir(), "phase-lore-test-"))
-process.env.PHASE_DATA_DIR = scratch
-process.env.PHASE_DATA_ROOT = scratch
-process.env.NEXT_PUBLIC_FEATURE_PHASE_153 = "1"
-process.env.FEATURE_PHASE_153 = "1"
 
 import {
   auditLorePassages,
@@ -15,6 +7,15 @@ import {
   getLoreAuditReport,
 } from "@/lib/lore-auditor"
 import { getSecurityCounter, resetSecurityCounters } from "@/lib/security-counters"
+
+const { scratch } = vi.hoisted(() => {
+  const scratch = process.env.PHASE_SERVER_DATA_DIR as string
+  process.env.PHASE_DATA_DIR = scratch
+  process.env.PHASE_DATA_ROOT = scratch
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_153 = "1"
+  process.env.FEATURE_PHASE_153 = "1"
+  return { scratch }
+})
 
 function testContradictionDetection() {
   resetSecurityCounters()
@@ -79,5 +80,7 @@ function testCleanPassages() {
   assert.equal(report.contradictionsFound, 0)
 }
 
-testContradictionDetection()
-testCleanPassages()
+describe("lore-auditor", () => {
+  it("contradiction detection", testContradictionDetection)
+  it("clean passages", testCleanPassages)
+})

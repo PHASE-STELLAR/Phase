@@ -1,11 +1,9 @@
+import { describe, it, vi } from "vitest"
 /**
  * phase-78: gas-estimate preview before listing submission — tests
- * Run: npx tsx tests/gas-estimate-preview.test.ts
+ * Run: npx vitest run tests/gas-estimate-preview.test.ts
  */
 import assert from "node:assert/strict"
-
-process.env.NEXT_PUBLIC_FEATURE_PHASE_78 = "1"
-process.env.FEATURE_PHASE_78 = "1"
 
 import {
   GasEstimatePreviewError,
@@ -24,6 +22,11 @@ import {
   simulateGasEstimate,
 } from "@/lib/gas-estimate-preview"
 import { pickCopy } from "@/lib/phase-copy"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_78 = "1"
+  process.env.FEATURE_PHASE_78 = "1"
+})
 
 async function testFlagEnabled() {
   assert.equal(isPhase78Enabled(), true)
@@ -176,19 +179,13 @@ async function testPhase256SigningPreview() {
   console.log("✓ phase-256 gas estimate preview (flag gate, input change, staleness, fallback, EN/ES) passed")
 }
 
-async function run() {
-  await testFlagEnabled()
-  await testCalculateAllOperationTypes()
-  await testBufferedMultiplier()
-  await testListingSubmissionHelper()
-  await testValidationErrors()
-  await testFlagDisabledBlocksCalculation()
-  await testWiringAudit()
-  await testPhase256SigningPreview()
-  console.log("\nAll gas-estimate preview (phase-78 + phase-256) tests passed.\n")
-}
-
-run().catch((e) => {
-  console.error(e)
-  process.exit(1)
+describe("gas-estimate-preview", () => {
+  it("flag enabled", testFlagEnabled)
+  it("calculate all operation types", testCalculateAllOperationTypes)
+  it("buffered multiplier", testBufferedMultiplier)
+  it("listing submission helper", testListingSubmissionHelper)
+  it("validation errors", testValidationErrors)
+  it("flag disabled blocks calculation", testFlagDisabledBlocksCalculation)
+  it("wiring audit", testWiringAudit)
+  it("phase256 signing preview", testPhase256SigningPreview)
 })

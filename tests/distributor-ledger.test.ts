@@ -1,15 +1,10 @@
+import { describe, it, afterAll, vi } from "vitest"
 /**
  * Distributor ledger: concurrent refill double-spend (issue #231) — tests
- * Run: npx tsx tests/distributor-ledger.test.ts
+ * Run: npx vitest run tests/distributor-ledger.test.ts
  */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import path from "node:path"
-
-const scratch = mkdtempSync(path.join(tmpdir(), "phase-ledger-"))
-process.env.PHASE_DATA_DIR = scratch
-process.env.PHASE_DATA_ROOT = scratch
+import { rmSync } from "node:fs"
 
 import {
   availableBalance,
@@ -23,6 +18,13 @@ import {
   setLedgerBalance,
 } from "@/lib/distributor-ledger"
 import { getSecurityCounter, resetSecurityCounters } from "@/lib/security-counters"
+
+const { scratch } = vi.hoisted(() => {
+  const scratch = process.env.PHASE_SERVER_DATA_DIR as string
+  process.env.PHASE_DATA_DIR = scratch
+  process.env.PHASE_DATA_ROOT = scratch
+  return { scratch }
+})
 
 const DISTRIBUTOR = "GBRPYHIL2CI3WHZKYYXY5UYSZES3IQNB54GQMVWHTFXNAXN3C5GKQCVX"
 const RESERVE = 5_000_000n
@@ -126,21 +128,18 @@ function testSetLedgerBalanceBumpsVersion() {
   assert.ok(after.version > before.version, "an observed balance must bump version")
 }
 
-async function main() {
-  testAvailableSubtractsReserveAndPending(); console.log("✓ available = balance - reserve - feeReserve - pending")
-  testReserveIsRefusedWhenInsufficient(); console.log("✓ refuses an unaffordable refill")
-  testUnknownDistributorIsRefused(); console.log("✓ refuses an unknown distributor")
-  testTwoConcurrentReservationsCannotBothSpend(); console.log("✓ two concurrent refills cannot both spend (no double-spend)")
-  testConcurrentReservationsRespectPending(); console.log("✓ concurrent reservations respect pending holds")
-  testReleaseFreesTheHold(); console.log("✓ a released hold frees the funds")
-  testCommitIsIdempotent(); console.log("✓ commit is idempotent, cannot follow release")
-  testStaleBalanceIsCounted(); console.log("✓ a stale balance is counted")
-  testSetLedgerBalanceBumpsVersion(); console.log("✓ observed balance bumps version")
-  rmSync(scratch, { recursive: true, force: true })
-  console.log("\nAll distributor-ledger tests passed.")
-}
+describe("distributor-ledger", () => {
+  it("available = balance - reserve - feeReserve - pending", testAvailableSubtractsReserveAndPending)
+  it("refuses an unaffordable refill", testReserveIsRefusedWhenInsufficient)
+  it("refuses an unknown distributor", testUnknownDistributorIsRefused)
+  it("two concurrent refills cannot both spend (no double-spend)", testTwoConcurrentReservationsCannotBothSpend)
+  it("concurrent reservations respect pending holds", testConcurrentReservationsRespectPending)
+  it("a released hold frees the funds", testReleaseFreesTheHold)
+  it("commit is idempotent, cannot follow release", testCommitIsIdempotent)
+  it("a stale balance is counted", testStaleBalanceIsCounted)
+  it("observed balance bumps version", testSetLedgerBalanceBumpsVersion)
 
-main().catch((error) => {
-  console.error(error)
-  process.exit(1)
+  afterAll(async () => {
+    rmSync(scratch, { recursive: true, force: true })
+  })
 })

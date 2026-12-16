@@ -90,18 +90,6 @@ export const PRE_CREDIT_GATE_REASONS = [
   "provider_outage",
 ] as const
 
-/** phase-252 referral-quest enrollment outcomes (closed set). */
-export const REFERRAL_QUEST_REASONS = [
-  "invalid_code",
-  "sybil_rejected",
-  "version_conflict",
-  "self_referral",
-  "already_enrolled",
-  "code_already_used",
-  "referrer_cap_reached",
-  "enrolled",
-] as const
-
 /** Every reason code any counter may carry. */
 export const SECURITY_REASON_CODES = [
   ...PREVIEW_VERIFY_REASONS,

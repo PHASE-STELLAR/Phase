@@ -1,8 +1,8 @@
 /**
  * Module #51 (phase-51) — race-safe faucet claim rate-limits.
- * Run: npx tsx tests/faucet-rate-limit.test.ts
+ * Run: npx vitest run tests/faucet-rate-limit.test.ts
  */
-import { describe, it, before, after, beforeEach } from "node:test"
+import { describe, it, beforeAll, afterAll, beforeEach } from "vitest"
 import * as assert from "node:assert/strict"
 import {
   FaucetRateLimitError,
@@ -16,10 +16,10 @@ import {
 const REQ = { key: "wallet:GABC", limit: 3, windowMs: 60_000, cost: 1 }
 
 describe("phase-51 race-safe faucet rate-limits", () => {
-  before(() => {
+  beforeAll(() => {
     process.env.FEATURE_PHASE_51 = "1"
   })
-  after(() => {
+  afterAll(() => {
     process.env.FEATURE_PHASE_51 = ""
   })
   beforeEach(() => __resetFaucetRateLimitState())

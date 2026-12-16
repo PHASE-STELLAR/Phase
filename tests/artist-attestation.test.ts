@@ -1,15 +1,10 @@
+import { describe, it, vi } from "vitest"
 /**
  * phase-94: verified-artist badge issuance via signed attestation — tests
- * Run: npx tsx tests/artist-attestation.test.ts
+ * Run: npx vitest run tests/artist-attestation.test.ts
  */
 import assert from "node:assert/strict"
-import os from "node:os"
-import path from "node:path"
 import { Keypair } from "@stellar/stellar-sdk"
-
-process.env.NEXT_PUBLIC_FEATURE_PHASE_94 = "1"
-process.env.FEATURE_PHASE_94 = "1"
-process.env.PHASE_SERVER_DATA_DIR = path.join(os.tmpdir(), `phase-test-${Date.now()}-${Math.random().toString(36).slice(2)}`)
 
 import {
   ArtistAttestationError,
@@ -21,6 +16,11 @@ import {
   revokeVerifiedArtistBadge,
   verifyAttestationSignature,
 } from "@/lib/artist-attestation"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_94 = "1"
+  process.env.FEATURE_PHASE_94 = "1"
+})
 
 function sign(kp: Keypair, message: string): string {
   return kp.sign(Buffer.from(message, "utf8")).toString("base64")
@@ -137,17 +137,11 @@ async function testFlagDisabledBlocksIssuance() {
   console.log("✓ issuance blocked when phase-94 flag disabled")
 }
 
-async function run() {
-  await testFlagEnabled()
-  await testIssueAndVerify()
-  await testForgedSignatureRejected()
-  await testDuplicateIssuanceRejected()
-  await testRevoke()
-  await testFlagDisabledBlocksIssuance()
-  console.log("\nAll artist-attestation (phase-94) tests passed.")
-}
-
-run().catch((e) => {
-  console.error(e)
-  process.exit(1)
+describe("artist-attestation", () => {
+  it("flag enabled", testFlagEnabled)
+  it("issue and verify", testIssueAndVerify)
+  it("forged signature rejected", testForgedSignatureRejected)
+  it("duplicate issuance rejected", testDuplicateIssuanceRejected)
+  it("revoke", testRevoke)
+  it("flag disabled blocks issuance", testFlagDisabledBlocksIssuance)
 })

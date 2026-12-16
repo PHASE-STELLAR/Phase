@@ -1,8 +1,8 @@
 /**
  * Module #53 (phase-53) — faucet analytics: claim funnel metrics.
- * Run: npx tsx tests/faucet-analytics-funnel.test.ts
+ * Run: npx vitest run tests/faucet-analytics-funnel.test.ts
  */
-import { describe, it, before, after } from "node:test"
+import { describe, it, beforeAll, afterAll } from "vitest"
 import * as assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -16,12 +16,12 @@ import {
 } from "@/lib/notification-store"
 
 let dataDir: string
-before(() => {
+beforeAll(() => {
   dataDir = mkdtempSync(path.join(tmpdir(), "phase-funnel-"))
   process.env.PHASE_SERVER_DATA_DIR = dataDir
   process.env.FEATURE_PHASE_53 = "1"
 })
-after(() => {
+afterAll(() => {
   process.env.FEATURE_PHASE_53 = ""
   delete process.env.PHASE_SERVER_DATA_DIR
   rmSync(dataDir, { recursive: true, force: true })

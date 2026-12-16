@@ -1,7 +1,5 @@
+import { describe, it, vi } from "vitest"
 import assert from "node:assert/strict"
-
-process.env.NEXT_PUBLIC_FEATURE_PHASE_150 = "1"
-process.env.FEATURE_PHASE_150 = "1"
 
 import {
   redactSensitiveData,
@@ -9,6 +7,11 @@ import {
   processSupportQuery,
 } from "@/lib/support-bot"
 import { getSecurityCounter, resetSecurityCounters } from "@/lib/security-counters"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_150 = "1"
+  process.env.FEATURE_PHASE_150 = "1"
+})
 
 function testSecretRedaction() {
   const secretSeed = "SBV4DY2T6ZPQYTRZ76A2J3P4P32XQW34P4K72XRP4P32XQW34P4K72XR"
@@ -53,6 +56,8 @@ function testProcessSupportQuery() {
   assert.equal(unkRes.escalateToHuman, true)
 }
 
-testSecretRedaction()
-testErrorTaxonomy()
-testProcessSupportQuery()
+describe("support-bot", () => {
+  it("secret redaction", testSecretRedaction)
+  it("error taxonomy", testErrorTaxonomy)
+  it("process support query", testProcessSupportQuery)
+})

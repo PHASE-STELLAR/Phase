@@ -1,3 +1,4 @@
+import { describe, it } from "vitest"
 /**
  * Issue #730: Route inventory test — ensures every protected API route is
  * registered in PROTECTED_ROUTE_PATTERNS so the centralized guard applies.
@@ -5,7 +6,7 @@
  * This test scans the app/api directory for route files and asserts each
  * one matches a pattern in PROTECTED_ROUTE_PATTERNS.
  *
- * Run: npx tsx tests/legal-route-inventory.test.ts
+ * Run: npx vitest run tests/legal-route-inventory.test.ts
  */
 import * as assert from "node:assert/strict"
 import { readdirSync, existsSync } from "node:fs"
@@ -74,14 +75,8 @@ function testPatternListIsNotEmpty() {
   console.log(`✓ PROTECTED_ROUTE_PATTERNS has ${PROTECTED_ROUTE_PATTERNS.length} patterns`)
 }
 
-async function run() {
-  testPatternListIsNotEmpty()
-  testProtectedRouteDetection()
-  testRouteInventory()
-  console.log("\nAll legal route inventory tests passed.\n")
-}
-
-run().catch((e) => {
-  console.error(e)
-  process.exit(1)
+describe("legal-route-inventory", () => {
+  it("pattern list is not empty", testPatternListIsNotEmpty)
+  it("protected route detection", testProtectedRouteDetection)
+  it("route inventory", testRouteInventory)
 })

@@ -1,8 +1,8 @@
 /**
  * Module #67 — explore domain isolation + queued/prioritised toaster + schema
- * validation. Run: npx tsx tests/explore-module-67.test.ts
+ * validation. Run: npx vitest run tests/explore-module-67.test.ts
  */
-import { describe, it } from "node:test"
+import { describe, it } from "vitest"
 import * as assert from "node:assert/strict"
 import {
   assetContentHash,

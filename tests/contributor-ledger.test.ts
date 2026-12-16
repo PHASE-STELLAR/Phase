@@ -1,15 +1,9 @@
 /**
  * phase-116: contributor attribution & credit ledger — tests
- * Run: npx tsx tests/contributor-ledger.test.ts
+ * Run: npx vitest run tests/contributor-ledger.test.ts
  */
+import { describe, it, vi } from "vitest"
 import assert from "node:assert/strict"
-import os from "node:os"
-import path from "node:path"
-import fs from "node:fs/promises"
-
-process.env.NEXT_PUBLIC_FEATURE_PHASE_116 = "1"
-process.env.FEATURE_PHASE_116 = "1"
-process.env.PHASE_SERVER_DATA_DIR = path.join(os.tmpdir(), `phase-test-${Date.now()}-${Math.random().toString(36).slice(2)}`)
 
 import {
   addSignalContributor,
@@ -19,6 +13,11 @@ import {
   ContributorLedgerError,
   isPhase116Enabled,
 } from "@/lib/contributor-ledger"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_116 = "1"
+  process.env.FEATURE_PHASE_116 = "1"
+})
 
 // Use deterministic fake G addresses that pass regex ^G[A-Z2-7]{55}$ (valid base32)
 function makeFakeG(suffix: string): string {
@@ -130,27 +129,11 @@ async function testValidation() {
   console.log("✓ validation failed on bad wallet")
 }
 
-async function cleanup() {
-  try {
-    const dir = process.env.PHASE_SERVER_DATA_DIR!
-    await fs.rm(dir, { recursive: true, force: true })
-  } catch {}
-}
-
-async function main() {
-  console.log("=== phase-116 tests ===")
-  await testAddAndLedger()
-  await testShareOverflow()
-  await testDuplicate()
-  await testGlobalStats()
-  await testFlag()
-  await testValidation()
-  console.log("=== phase-116 all passed ===")
-  await cleanup()
-}
-
-main().catch(async (e) => {
-  console.error("phase-116 test failed:", e)
-  await cleanup()
-  process.exit(1)
+describe("contributor-ledger", () => {
+  it("add and ledger", testAddAndLedger)
+  it("share overflow", testShareOverflow)
+  it("duplicate", testDuplicate)
+  it("global stats", testGlobalStats)
+  it("flag", testFlag)
+  it("validation", testValidation)
 })

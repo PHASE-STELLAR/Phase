@@ -8,14 +8,12 @@
  *  - Gateway allowlist: unknown origin fails closed before any bytes examined
  *  - Flag off: read verification skipped (phase-119 behaviour preserved)
  *
- * Run: npx tsx tests/cid-poison-enforcement.test.ts
+ * Run: npx vitest run tests/cid-poison-enforcement.test.ts
  */
 
+import { afterAll, describe, it } from "vitest"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
-import os from "node:os"
-import path from "node:path"
 
 // ── Setup ─────────────────────────────────────────────────────────────────────
 
@@ -219,34 +217,12 @@ async function testReadVerificationSkippedWhenFlagOff() {
 
 // ── Entry point ───────────────────────────────────────────────────────────────
 
-async function main() {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "phase-232-test-"))
-  process.env.PHASE_SERVER_DATA_DIR = tmpDir
+describe("cid-poison-enforcement (phase-232)", () => {
+  afterAll(() => disableAll())
 
-  try {
-    await testPoisonedCacheEntryThrowsOnRead()
-    console.log("✓ poisoned cache entry throws CidIntegrityError on read (phase-232 on)")
-
-    await testPoisonDetectionInvalidatesOnlyAffectedCid()
-    console.log("✓ poison detection invalidates only the affected CID")
-
-    await testGatewayAllowlistBlocksUnknownOrigin()
-    console.log("✓ gateway allowlist blocks unknown origins (phase-232 on)")
-
-    await testGatewayAllowlistSkippedWhenFlagOff()
-    console.log("✓ gateway allowlist check skipped when phase-232 is off")
-
-    await testReadVerificationSkippedWhenFlagOff()
-    console.log("✓ read verification skipped when phase-232 is off (phase-119 behaviour)")
-
-    console.log("\nAll phase-232 CID poison enforcement tests passed.")
-  } finally {
-    disableAll()
-    await rm(tmpDir, { recursive: true, force: true }).catch(() => {})
-  }
-}
-
-main().catch((error) => {
-  console.error(error)
-  process.exit(1)
+  it("poisoned cache entry throws CidIntegrityError on read (phase-232 on)", testPoisonedCacheEntryThrowsOnRead)
+  it("poison detection invalidates only the affected CID", testPoisonDetectionInvalidatesOnlyAffectedCid)
+  it("gateway allowlist blocks unknown origins (phase-232 on)", testGatewayAllowlistBlocksUnknownOrigin)
+  it("gateway allowlist check skipped when phase-232 is off", testGatewayAllowlistSkippedWhenFlagOff)
+  it("read verification skipped when phase-232 is off (phase-119 behaviour)", testReadVerificationSkippedWhenFlagOff)
 })
