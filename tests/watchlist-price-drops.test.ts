@@ -1,14 +1,9 @@
+import { describe, it, vi } from "vitest"
 /**
  * phase-79: watchlist notifications for price drops — tests
- * Run: npx tsx tests/watchlist-price-drops.test.ts
+ * Run: npx vitest run tests/watchlist-price-drops.test.ts
  */
 import assert from "node:assert/strict"
-import os from "node:os"
-import path from "node:path"
-
-process.env.NEXT_PUBLIC_FEATURE_PHASE_79 = "1"
-process.env.FEATURE_PHASE_79 = "1"
-process.env.PHASE_SERVER_DATA_DIR = path.join(os.tmpdir(), `phase-watchlist-test-${Date.now()}-${Math.random().toString(36).slice(2)}`)
 
 import {
   WatchlistNotificationError,
@@ -29,6 +24,11 @@ import {
 import { GET as watchlistGet, POST as watchlistPost } from "@/app/api/watchlist/route"
 import { pickCopy } from "@/lib/phase-copy"
 import { resetSecurityCounters, snapshotSecurityCounters } from "@/lib/security-counters"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_79 = "1"
+  process.env.FEATURE_PHASE_79 = "1"
+})
 
 const WALLET_A = "GA" + "A".repeat(54)
 const WALLET_B = "GB" + "B".repeat(53) + "A"
@@ -287,18 +287,12 @@ async function testPhase255WatchlistStoreAndAlerts() {
   console.log("✓ phase-255 watchlist store, threshold alerts, dedupe, reversal reset & 409 guard passed")
 }
 
-async function run() {
-  await testFlagEnabled()
-  await testEvaluatePriceDrop()
-  await testAddToWatchlistAndRetrieve()
-  await testProcessPriceDropNotification()
-  await testFlagDisabledBlocksWatchlist()
-  await testWiringAudit()
-  await testPhase255WatchlistStoreAndAlerts()
-  console.log("\nAll watchlist price-drop (phase-79 + phase-255) tests passed.\n")
-}
-
-run().catch((e) => {
-  console.error(e)
-  process.exit(1)
+describe("watchlist-price-drops", () => {
+  it("flag enabled", testFlagEnabled)
+  it("evaluate price drop", testEvaluatePriceDrop)
+  it("add to watchlist and retrieve", testAddToWatchlistAndRetrieve)
+  it("process price drop notification", testProcessPriceDropNotification)
+  it("flag disabled blocks watchlist", testFlagDisabledBlocksWatchlist)
+  it("wiring audit", testWiringAudit)
+  it("phase255 watchlist store and alerts", testPhase255WatchlistStoreAndAlerts)
 })

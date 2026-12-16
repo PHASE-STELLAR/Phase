@@ -1,14 +1,10 @@
+import { describe, it, afterAll, vi } from "vitest"
 /**
  * ve-PHASELQ governance locking and fee-share (Spike 690 / phase-144) — tests
- * Run: npx tsx tests/ve-phaselq-lock.test.ts
+ * Run: npx vitest run tests/ve-phaselq-lock.test.ts
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-
-const scratch = mkdtempSync(path.join(tmpdir(), "phase-ve-lock-"));
-process.env.PHASE_SERVER_DATA_DIR = scratch;
+import { rmSync } from "node:fs";
 
 import { resetDbForTests } from "@/lib/sqlite-db";
 import {
@@ -23,6 +19,11 @@ import {
   MAX_LOCK_WEEKS,
 } from "@/lib/ve-phaselq";
 import { getSecurityCounter, resetSecurityCounters } from "@/lib/security-counters";
+
+const { scratch } = vi.hoisted(() => {
+  const scratch = process.env.PHASE_SERVER_DATA_DIR as string
+  return { scratch }
+})
 
 const WALLET = "GBRPYHIL2CI3WHZKYYXY5UYSZES3IQNB54GQMVWHTFXNAXN3C5GKQCVX";
 
@@ -121,22 +122,14 @@ function testWithdrawalEnforcesExpiry() {
   assert.equal(readVeLock(WALLET), null);
 }
 
-async function main() {
-  testWeightCalculation();
-  console.log("✓ calculateVeWeight produces linear duration-scaled weights");
-  testLockCreationAndDecay();
-  console.log("✓ createOrUpdateVeLock stores lock and decays with time");
-  testFeeDistributionAndClaim();
-  console.log("✓ distributeTreasuryFees splits pro-rata across lockers");
-  testWithdrawalEnforcesExpiry();
-  console.log("✓ withdrawVeLock blocks premature unlock, succeeds post-expiry");
+describe("ve-phaselq-lock", () => {
+  it("weight calculation", testWeightCalculation)
+  it("lock creation and decay", testLockCreationAndDecay)
+  it("fee distribution and claim", testFeeDistributionAndClaim)
+  it("withdrawal enforces expiry", testWithdrawalEnforcesExpiry)
 
-  resetDbForTests();
-  rmSync(scratch, { recursive: true, force: true });
-  console.log("\nAll ve-phaselq-lock tests passed.");
-}
-
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+  afterAll(async () => {
+    resetDbForTests();
+    rmSync(scratch, { recursive: true, force: true });
+  })
+})

@@ -1,13 +1,16 @@
+import { describe, it, vi } from "vitest"
 /**
  * phase-117: multi-gateway IPFS pinning with redundancy — tests
- * Run: npx tsx tests/ipfs-pinning.test.ts
+ * Run: npx vitest run tests/ipfs-pinning.test.ts
  */
 import assert from "node:assert/strict"
 
-process.env.NEXT_PUBLIC_FEATURE_PHASE_117 = "1"
-process.env.FEATURE_PHASE_117 = "1"
-
 import { pinWithRedundancy, pinChecksum, verifyPinChecksum, resolveMultiPinConfig, isPhase117Enabled } from "@/lib/ipfs-pinning"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_117 = "1"
+  process.env.FEATURE_PHASE_117 = "1"
+})
 
 async function testChecksum() {
   const hex = pinChecksum(Buffer.from("pin test"))
@@ -101,18 +104,11 @@ async function testFlag() {
   console.log("✓ flag enabled")
 }
 
-async function main() {
-  console.log("=== phase-117 tests ===")
-  await testChecksum()
-  await testConfig()
-  await testPinSuccessWithVerify()
-  await testPinQuorumFailure()
-  await testPinFallbackWhenFlagOff()
-  await testFlag()
-  console.log("=== phase-117 all passed ===")
-}
-
-main().catch((e) => {
-  console.error("phase-117 test failed:", e)
-  process.exit(1)
+describe("ipfs-pinning", () => {
+  it("checksum", testChecksum)
+  it("config", testConfig)
+  it("pin success with verify", testPinSuccessWithVerify)
+  it("pin quorum failure", testPinQuorumFailure)
+  it("pin fallback when flag off", testPinFallbackWhenFlagOff)
+  it("flag", testFlag)
 })

@@ -1,8 +1,8 @@
 /**
  * Module #52 (phase-52) — quest_expiry windows with grace-period extension.
- * Run: npx tsx tests/quest-expiry-windows.test.ts
+ * Run: npx vitest run tests/quest-expiry-windows.test.ts
  */
-import { describe, it, before, after } from "node:test"
+import { describe, it, beforeAll, afterAll } from "vitest"
 import * as assert from "node:assert/strict"
 import {
   QuestExpiryError,
@@ -17,10 +17,10 @@ const POLICY = { ttlMs: 1_000, graceMs: 500, extensionMs: 1_000, maxExtensions: 
 const RECORD = { questId: "daily-signal", createdAt: 10_000 }
 
 describe("phase-52 quest_expiry windows", () => {
-  before(() => {
+  beforeAll(() => {
     process.env.FEATURE_PHASE_52 = "1"
   })
-  after(() => {
+  afterAll(() => {
     process.env.FEATURE_PHASE_52 = ""
   })
 

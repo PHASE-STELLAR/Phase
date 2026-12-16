@@ -1,7 +1,5 @@
+import { describe, it, vi } from "vitest"
 import assert from "node:assert/strict"
-
-process.env.NEXT_PUBLIC_FEATURE_PHASE_147 = "1"
-process.env.FEATURE_PHASE_147 = "1"
 
 import {
   getStakedFeeTier,
@@ -9,6 +7,11 @@ import {
   FORGE_FEE_TIERS,
 } from "@/lib/staked-forge-discounts"
 import { getSecurityCounter, resetSecurityCounters } from "@/lib/security-counters"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_147 = "1"
+  process.env.FEATURE_PHASE_147 = "1"
+})
 
 function testTierResolution() {
   assert.equal(getStakedFeeTier(0n).name, "Standard")
@@ -42,5 +45,7 @@ function testCalculateDiscountedForgeFee() {
   assert.equal(obsCalc.discountAppliedStroops, "7500000")
 }
 
-testTierResolution()
-testCalculateDiscountedForgeFee()
+describe("staked-forge-discounts", () => {
+  it("tier resolution", testTierResolution)
+  it("calculate discounted forge fee", testCalculateDiscountedForgeFee)
+})

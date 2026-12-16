@@ -1,8 +1,8 @@
 /**
  * Module #50 (phase-50) — quest A/B variant experimentation framework.
- * Run: npx tsx tests/quest-ab-variant.test.ts
+ * Run: npx vitest run tests/quest-ab-variant.test.ts
  */
-import { describe, it, before, after } from "node:test"
+import { describe, it, beforeAll, afterAll } from "vitest"
 import * as assert from "node:assert/strict"
 import {
   QuestExperimentError,
@@ -26,10 +26,10 @@ const WALLET_A = "GA" + "A".repeat(53) + "F"
 const WALLET_B = "GB" + "B".repeat(53) + "F"
 
 describe("phase-50 quest A/B variant experimentation", () => {
-  before(() => {
+  beforeAll(() => {
     process.env.FEATURE_PHASE_50 = "1"
   })
-  after(() => {
+  afterAll(() => {
     process.env.FEATURE_PHASE_50 = ""
   })
 

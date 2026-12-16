@@ -1,8 +1,8 @@
 /**
  * Module #45 (Issue #69) — Sybil-resistance on-chain history scoring.
- * Run: npx tsx tests/sybil-resistance.test.ts
+ * Run: npx vitest run tests/sybil-resistance.test.ts
  */
-import { describe, it } from "node:test"
+import { describe, it } from "vitest"
 import * as assert from "node:assert/strict"
 
 import {

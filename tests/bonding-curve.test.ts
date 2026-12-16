@@ -1,13 +1,5 @@
+import { describe, it, vi } from "vitest"
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
-import { tmpdir } from "node:os"
-import path from "node:path"
-
-const scratch = mkdtempSync(path.join(tmpdir(), "phase-curve-test-"))
-process.env.PHASE_DATA_DIR = scratch
-process.env.PHASE_DATA_ROOT = scratch
-process.env.NEXT_PUBLIC_FEATURE_PHASE_148 = "1"
-process.env.FEATURE_PHASE_148 = "1"
 
 import {
   priceAtSupply,
@@ -19,6 +11,15 @@ import {
   recordBondingCurveBurn,
 } from "@/lib/bonding-curve"
 import { getSecurityCounter, resetSecurityCounters } from "@/lib/security-counters"
+
+const { scratch } = vi.hoisted(() => {
+  const scratch = process.env.PHASE_SERVER_DATA_DIR as string
+  process.env.PHASE_DATA_DIR = scratch
+  process.env.PHASE_DATA_ROOT = scratch
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_148 = "1"
+  process.env.FEATURE_PHASE_148 = "1"
+  return { scratch }
+})
 
 function testFormulas() {
   const base = 10_000_000n // 1 PHASELQ
@@ -84,5 +85,7 @@ function testDatabaseOperations() {
   assert.equal(afterBurn?.reserveStroops, 10_000_000n)
 }
 
-testFormulas()
-testDatabaseOperations()
+describe("bonding-curve", () => {
+  it("formulas", testFormulas)
+  it("database operations", testDatabaseOperations)
+})
