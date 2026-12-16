@@ -1,35 +1,15 @@
 import { NextRequest, NextResponse } from "next/server"
+import { authorizeCronRequest, guardCronExecution } from "@/lib/ops/cron-auth"
 import { isPhase227Enabled, phase227RollbackNote } from "@/lib/backup-shipping"
 import { runScheduledBackup } from "@/lib/backup-scheduler"
-import { isRestoreInProgress, BackupError } from "@/lib/backup-snapshot"
-import { isCronBlockedInPreview, previewTrustsVercelCronHeader } from "@/lib/preview-isolation"
-import { incSecurityCounter } from "@/lib/security-counters"
+import { BackupError } from "@/lib/backup-snapshot"
 
 export const dynamic = "force-dynamic"
 export const runtime = "nodejs"
 
-function validateCronAuth(req: NextRequest): boolean {
-  const authHeader = req.headers.get("authorization")
-  const cronSecret = process.env.CRON_SECRET?.trim()
-
-  if (process.env.NODE_ENV === "development" && !cronSecret) {
-    return true
-  }
-
-  const vercelCronHeader = req.headers.get("x-vercel-cron")
-  if (vercelCronHeader && previewTrustsVercelCronHeader()) {
-    return true
-  }
-
-  if (!cronSecret) return false
-  if (!authHeader || !authHeader.startsWith("Bearer ")) return false
-  return authHeader.substring(7) === cronSecret
-}
-
 export async function GET(req: NextRequest) {
-  if (!validateCronAuth(req)) {
-    return NextResponse.json({ error: "Unauthorized - valid cron secret required" }, { status: 401 })
-  }
+  const unauthorized = authorizeCronRequest(req)
+  if (unauthorized) return unauthorized
 
   if (!isPhase227Enabled()) {
     return NextResponse.json(
@@ -38,17 +18,8 @@ export async function GET(req: NextRequest) {
     )
   }
 
-  if (isCronBlockedInPreview()) {
-    incSecurityCounter("preview_cron_blocked")
-    return NextResponse.json({ ok: true, skipped: "preview_cron_disabled" })
-  }
-
-  if (await isRestoreInProgress()) {
-    return NextResponse.json(
-      { error: "Restore in progress" },
-      { status: 503, headers: { "Retry-After": "60" } },
-    )
-  }
+  const fenced = await guardCronExecution()
+  if (fenced) return fenced
 
   try {
     const result = await runScheduledBackup()
