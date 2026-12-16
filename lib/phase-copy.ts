@@ -314,6 +314,8 @@ export const phaseCopy: Record<
       string
     >
     profileCompleteness: Record<"progressHint" | "staleProfile" | "invalidAvatar", string>
+    /** CAP-27 / SEP-0029 Classic payment destination errors (keyed by `ClassicDestinationError.code`). */
+    classicDestination: Record<"INVALID_DESTINATION" | "MEMO_REQUIRED" | "MEMO_INVALID", string>
     toastQueue: Record<"biometricGateClosed", string>
     integrations: IntegrationCopy
     /** Spike 574 (phase-182): classic PHASELQ/XLM pool + Soroswap surface. */
@@ -976,6 +978,11 @@ export const phaseCopy: Record<
       loreInput: "Lore Input",
       narrative: "Narrative",
       generated: "Generated",
+    },
+    classicDestination: {
+      INVALID_DESTINATION: "[ ERROR: INVALID_DESTINATION ] Use a Stellar G... account or a muxed M... address.",
+      MEMO_REQUIRED: "[ ERROR: MEMO_REQUIRED ] The destination account requires a memo (SEP-0029). Add the memo your exchange gave you or use its muxed M... address.",
+      MEMO_INVALID: "[ ERROR: MEMO_INVALID ] Text memos are limited to 28 bytes; ID memos must be an unsigned 64-bit integer.",
     },
     profileCompleteness: {
       progressHint: "Profile completeness: {score}%",
@@ -1911,6 +1918,11 @@ export const phaseCopy: Record<
       loreInput: "Entrada de lore",
       narrative: "Narrativa",
       generated: "Generado",
+    },
+    classicDestination: {
+      INVALID_DESTINATION: "[ ERROR: DESTINO_INVÁLIDO ] Usá una cuenta Stellar G... o una dirección muxed M....",
+      MEMO_REQUIRED: "[ ERROR: MEMO_REQUERIDO ] La cuenta destino exige un memo (SEP-0029). Agregá el memo que te dio el exchange o usá su dirección muxed M....",
+      MEMO_INVALID: "[ ERROR: MEMO_INVÁLIDO ] El memo de texto admite hasta 28 bytes; el memo ID debe ser un entero de 64 bits sin signo.",
     },
     profileCompleteness: {
       progressHint: "Perfil completado: {score}%",

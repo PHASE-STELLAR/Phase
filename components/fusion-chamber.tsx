@@ -1058,9 +1058,13 @@ export function FusionChamber() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ walletAddress: address }),
       })
-      const data = (await res.json().catch(() => ({}))) as { error?: string; amount?: string }
+      const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string; amount?: string }
       if (!res.ok) {
-        const msg = data.error || `HTTP ${res.status}`
+        const destinationCopy = pickCopy(lang).classicDestination
+        const msg =
+          (data.code && data.code in destinationCopy
+            ? destinationCopy[data.code as keyof typeof destinationCopy]
+            : data.error) || `HTTP ${res.status}`
         appendLog(`${ch.logs.faucetFailPrefix} ${msg}`)
         toast.error(normalizeToastError(msg))
         await refreshClassicStatus()
