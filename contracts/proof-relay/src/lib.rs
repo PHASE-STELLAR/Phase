@@ -1,8 +1,11 @@
 #![no_std]
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, Address, Bytes, BytesN,
-    Env, Map, String, Symbol, Vec,
+    Env, String, Symbol, Vec,
 };
+
+#[cfg(test)]
+mod test;
 
 /// Errors for proof relay operations
 #[contracterror]
@@ -16,6 +19,7 @@ pub enum ProofRelayError {
     ThresholdNotMet = 6,
     InvalidChain = 7,
     ReplayProtection = 8,
+    AlreadyInitialized = 9,
 }
 
 /// Proof status enum
@@ -29,11 +33,13 @@ pub enum ProofStatus {
 
 /// Proof structure for cross-chain verification
 #[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Proof {
     pub id: BytesN<32>,
     pub source_chain: String,
     pub data: Bytes,
-    pub signatures: Vec<Bytes>,
+    /// Distinct validators that authorized finalization.
+    pub approvers: Vec<Address>,
     pub verified_at: u64,
     pub status: ProofStatus,
     pub nonce: u64,
@@ -62,10 +68,19 @@ pub struct PhaseProofRelay;
 
 #[contractimpl]
 impl PhaseProofRelay {
-    /// Initialize the proof relay with validators
-    pub fn initialize(env: Env, admin: Address, validators: Vec<Address>, threshold: u32) {
-        if validators.is_empty() || threshold == 0 || threshold > validators.len() as u32 {
-            panic!("Invalid validator set");
+    /// Initialize the proof relay with validators (once; the admin must authorize).
+    pub fn initialize(
+        env: Env,
+        admin: Address,
+        validators: Vec<Address>,
+        threshold: u32,
+    ) -> Result<(), ProofRelayError> {
+        if env.storage().instance().has(&DataKey::Admin) {
+            return Err(ProofRelayError::AlreadyInitialized);
+        }
+        admin.require_auth();
+        if !is_valid_validator_set(&validators, threshold) {
+            return Err(ProofRelayError::InvalidProof);
         }
 
         env.storage().instance().set(&DataKey::Admin, &admin);
@@ -81,6 +96,7 @@ impl PhaseProofRelay {
             (symbol_short!("init"),),
             (admin, threshold),
         );
+        Ok(())
     }
 
     /// Submit a proof for cross-chain verification
@@ -109,7 +125,7 @@ impl PhaseProofRelay {
             id: msg_id.clone(),
             source_chain: source_chain.clone(),
             data: proof_data,
-            signatures: Vec::new(&env),
+            approvers: Vec::new(&env),
             verified_at: 0,
             status: ProofStatus::Pending,
             nonce: next_nonce,
@@ -118,18 +134,20 @@ impl PhaseProofRelay {
         env.storage().instance().set(&DataKey::Proof(msg_id.clone()), &proof);
 
         env.events().publish(
-            (symbol_short!("proof_submit"), msg_id),
+            (Symbol::new(&env, "proof_submit"), msg_id),
             (source_chain, next_nonce),
         );
 
         Ok(())
     }
 
-    /// Verify a proof with multi-signature attestations
+    /// Finalize a proof once at least `threshold` distinct registered validators
+    /// authorize it. Every approver must `require_auth`, so an arbitrary caller
+    /// cannot finalize a proof by padding a signature list.
     pub fn verify_proof(
         env: Env,
         msg_id: BytesN<32>,
-        signatures: Vec<Bytes>,
+        approvers: Vec<Address>,
     ) -> Result<ProofStatus, ProofRelayError> {
         let mut proof = env
             .storage()
@@ -138,7 +156,7 @@ impl PhaseProofRelay {
             .ok_or(ProofRelayError::ProofNotFound)?;
 
         if proof.status == ProofStatus::Verified {
-            return Ok(ProofStatus::Verified);
+            return Err(ProofRelayError::AlreadyVerified);
         }
 
         let validator_set: ValidatorSet = env
@@ -147,20 +165,31 @@ impl PhaseProofRelay {
             .get(&DataKey::ValidatorSet)
             .ok_or(ProofRelayError::NotAuthorized)?;
 
-        // Check signature threshold
-        if signatures.len() < validator_set.threshold as usize {
+        for i in 0..approvers.len() {
+            let approver = approvers.get_unchecked(i);
+            if !validator_set.validators.contains(&approver) {
+                return Err(ProofRelayError::InvalidSignature);
+            }
+            for j in 0..i {
+                if approvers.get_unchecked(j) == approver {
+                    return Err(ProofRelayError::ReplayProtection);
+                }
+            }
+            approver.require_auth();
+        }
+
+        if approvers.len() < validator_set.threshold {
             return Err(ProofRelayError::ThresholdNotMet);
         }
 
-        // Update proof status
         proof.status = ProofStatus::Verified;
         proof.verified_at = env.ledger().timestamp();
-        proof.signatures = signatures;
+        proof.approvers = approvers;
 
         env.storage().instance().set(&DataKey::Proof(msg_id.clone()), &proof);
 
         env.events().publish(
-            (symbol_short!("proof_verified"), msg_id),
+            (Symbol::new(&env, "proof_verified"), msg_id),
             proof.verified_at,
         );
 
@@ -193,7 +222,7 @@ impl PhaseProofRelay {
             .set(&DataKey::ChainWhitelist(chain.clone()), &true);
 
         env.events().publish(
-            (symbol_short!("chain_added"),),
+            (Symbol::new(&env, "chain_added"),),
             chain,
         );
 
@@ -214,7 +243,7 @@ impl PhaseProofRelay {
 
         admin.require_auth();
 
-        if validators.is_empty() || threshold == 0 || threshold > validators.len() as u32 {
+        if !is_valid_validator_set(&validators, threshold) {
             return Err(ProofRelayError::InvalidProof);
         }
 
@@ -227,10 +256,25 @@ impl PhaseProofRelay {
         env.storage().instance().set(&DataKey::ValidatorSet, &validator_set);
 
         env.events().publish(
-            (symbol_short!("validators_updated"),),
+            (Symbol::new(&env, "validators_updated"),),
             threshold,
         );
 
         Ok(())
     }
+}
+
+/// Non-empty, duplicate-free validators with `1 <= threshold <= len`.
+fn is_valid_validator_set(validators: &Vec<Address>, threshold: u32) -> bool {
+    if validators.is_empty() || threshold == 0 || threshold > validators.len() {
+        return false;
+    }
+    for i in 0..validators.len() {
+        for j in 0..i {
+            if validators.get_unchecked(j) == validators.get_unchecked(i) {
+                return false;
+            }
+        }
+    }
+    true
 }

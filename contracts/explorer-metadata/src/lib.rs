@@ -3,6 +3,9 @@ use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, Address, Env, String, Symbol,
 };
 
+#[cfg(test)]
+mod test;
+
 /// Errors for explorer metadata operations
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -10,10 +13,12 @@ pub enum ExplorerError {
     NotAuthorized = 1,
     NotFound = 2,
     InvalidMetadata = 3,
+    AlreadyInitialized = 4,
 }
 
 /// Explorer metadata for NFT collections
 #[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExplorerMetadata {
     pub verified_issuer: Address,
     pub collection_name: String,
@@ -35,13 +40,18 @@ pub struct PhaseExplorerMetadata;
 
 #[contractimpl]
 impl PhaseExplorerMetadata {
-    /// Initialize the explorer metadata contract
-    pub fn initialize(env: Env, admin: Address) {
+    /// Initialize the explorer metadata contract (once; the admin must authorize).
+    pub fn initialize(env: Env, admin: Address) -> Result<(), ExplorerError> {
+        if env.storage().instance().has(&DataKey::Admin) {
+            return Err(ExplorerError::AlreadyInitialized);
+        }
+        admin.require_auth();
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.events().publish(
             (symbol_short!("init"),),
             admin,
         );
+        Ok(())
     }
 
     /// Set explorer metadata for a collection
@@ -59,6 +69,18 @@ impl PhaseExplorerMetadata {
             return Err(ExplorerError::InvalidMetadata);
         }
 
+        // Only the original creator may rewrite a collection's metadata; a rewrite
+        // drops the admin verification until it is re-verified.
+        if let Some(existing) = env
+            .storage()
+            .instance()
+            .get::<DataKey, ExplorerMetadata>(&DataKey::CollectionMetadata(collection_id))
+        {
+            if existing.creator != caller {
+                return Err(ExplorerError::NotAuthorized);
+            }
+        }
+
         let metadata = ExplorerMetadata {
             verified_issuer: caller.clone(),
             collection_name: collection_name.clone(),
@@ -73,7 +95,7 @@ impl PhaseExplorerMetadata {
             .set(&DataKey::CollectionMetadata(collection_id), &metadata);
 
         env.events().publish(
-            (symbol_short!("metadata_set"), collection_id),
+            (Symbol::new(&env, "metadata_set"), collection_id),
             (caller, collection_name),
         );
 
@@ -106,7 +128,7 @@ impl PhaseExplorerMetadata {
             .set(&DataKey::CollectionMetadata(collection_id), &metadata);
 
         env.events().publish(
-            (symbol_short!("collection_verified"), collection_id),
+            (Symbol::new(&env, "collection_verified"), collection_id),
             admin,
         );
 
