@@ -138,3 +138,10 @@ export async function signSignalPayload(
   return signature
 }
 
+/** Short, display-only holder signature: first 6 and last 4 chars of the viewer's address. */
+export function viewerSignatureShort(address?: string | null): string {
+  const a = (address ?? "").trim()
+  if (!a) return "—"
+  if (a.length <= 12) return a
+  return `${a.slice(0, 6)}…${a.slice(-4)}`
+}

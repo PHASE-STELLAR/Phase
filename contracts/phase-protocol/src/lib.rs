@@ -27,6 +27,8 @@ pub enum PhaseError {
     InvalidApproval = 16,
     /// Lista enumerable del dueño desincronizada (solo debería ocurrir con WASM antiguo sin `OwnerTokenList`).
     InvalidOwnerTokenList = 17,
+    /// `initialize` ya se ejecutó: re-inicializar permitiría re-apuntar token/tesorería y tomar el rol Admin.
+    AlreadyInitialized = 18,
 }
 
 /// Configuración de una colección creada por un usuario (factory).
@@ -94,6 +96,8 @@ pub enum DataKey {
     OperatorForAll(Address, Address),
     /// Orden estable de `token_id` por titular (enumeración estilo ERC-721 `tokenOfOwnerByIndex`).
     OwnerTokenList(Address),
+    /// Guard de inicialización única (instance storage).
+    Initialized,
 }
 
 /// SEP-50: permiso puntual para `transfer_from`.
@@ -427,8 +431,25 @@ pub struct PhaseProtocol;
 #[contractimpl]
 impl PhaseProtocol {
     /// `protocol_treasury` recibe el 5% de cada settle en colecciones con creador (collection_id > 0).
-    pub fn initialize(env: Env, admin: Address, token_address: Address, required_amount: i128, protocol_treasury: Address) {
+    pub fn initialize(
+        env: Env,
+        admin: Address,
+        token_address: Address,
+        required_amount: i128,
+        protocol_treasury: Address,
+    ) -> Result<(), PhaseError> {
+        // Guard de única inicialización. También detecta despliegues previos al guard
+        // (Admin en instance o token autorizado en persistent) para que su estado siga protegido.
+        if env.storage().instance().has(&DataKey::Initialized)
+            || env.storage().instance().has(&symbol_short!("Admin"))
+            || env.storage().persistent().has(&DataKey::AuthorizedToken)
+        {
+            return Err(PhaseError::AlreadyInitialized);
+        }
+
         admin.require_auth();
+
+        env.storage().instance().set(&DataKey::Initialized, &true);
 
         env.storage()
             .persistent()
@@ -450,13 +471,15 @@ impl PhaseProtocol {
             .persistent()
             .set(&DataKey::ProtocolTreasury, &protocol_treasury);
 
-        env.events().publish(
-            (Symbol::new(&env, "initialized"), admin.clone()),
-            (token_address, required_amount),
-        );
-
         // Store admin for in-place WASM upgrades.
         env.storage().instance().set(&symbol_short!("Admin"), &admin);
+
+        env.events().publish(
+            (Symbol::new(&env, "initialized"), admin.clone()),
+            (token_address, required_amount, protocol_treasury),
+        );
+
+        Ok(())
     }
 
     /// Replace the contract WASM in-place (preserves all storage). Only callable by the
@@ -468,6 +491,10 @@ impl PhaseProtocol {
             .get(&symbol_short!("Admin"))
             .expect("Admin not set — call initialize first");
         admin.require_auth();
+        env.events().publish(
+            (Symbol::new(&env, "upgraded"), admin),
+            new_wasm_hash.clone(),
+        );
         env.deployer().update_current_contract_wasm(new_wasm_hash);
     }
 
@@ -1271,4 +1298,88 @@ impl PhaseProtocol {
 mod test {
     use super::*;
     use soroban_sdk::testutils::Address as _;
+    use soroban_sdk::{BytesN, Env};
+
+    fn setup() -> (Env, PhaseProtocolClient<'static>, Address, Address, Address) {
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = env.register(PhaseProtocol, ());
+        let client = PhaseProtocolClient::new(&env, &id);
+        let admin = Address::generate(&env);
+        let token = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        (env, client, admin, token, treasury)
+    }
+
+    #[test]
+    fn initialize_succeeds_once() {
+        let (_env, client, admin, token, treasury) = setup();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
+    }
+
+    #[test]
+    fn second_initialize_reverts_with_already_initialized() {
+        let (env, client, admin, token, treasury) = setup();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
+
+        let attacker = Address::generate(&env);
+        let evil_token = Address::generate(&env);
+        let res = client.try_initialize(&attacker, &evil_token, &1i128, &attacker);
+        assert_eq!(res, Err(Ok(PhaseError::AlreadyInitialized)));
+    }
+
+    #[test]
+    fn second_initialize_same_args_also_reverts() {
+        let (_env, client, admin, token, treasury) = setup();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
+        let res = client.try_initialize(&admin, &token, &1_000i128, &treasury);
+        assert_eq!(res, Err(Ok(PhaseError::AlreadyInitialized)));
+    }
+
+    #[test]
+    fn reinit_does_not_change_admin_or_state() {
+        let (env, client, admin, token, treasury) = setup();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
+        let attacker = Address::generate(&env);
+        let _ = client.try_initialize(&attacker, &token, &1i128, &attacker);
+
+        let stored: Address = env.as_contract(&client.address, || {
+            env.storage().instance().get(&symbol_short!("Admin")).unwrap()
+        });
+        assert_eq!(stored, admin);
+        let req: i128 = env.as_contract(&client.address, || {
+            env.storage().persistent().get(&DataKey::RequiredAmount).unwrap()
+        });
+        assert_eq!(req, 1_000i128);
+    }
+
+    #[test]
+    fn initialize_blocked_on_pre_guard_deployment_state() {
+        // Simula un contrato desplegado antes del guard: Admin presente, sin flag Initialized.
+        let (env, client, admin, token, treasury) = setup();
+        env.as_contract(&client.address, || {
+            env.storage().instance().set(&symbol_short!("Admin"), &admin);
+        });
+        let res = client.try_initialize(&admin, &token, &1i128, &treasury);
+        assert_eq!(res, Err(Ok(PhaseError::AlreadyInitialized)));
+    }
+
+    #[test]
+    fn upgrade_requires_admin_auth() {
+        let env = Env::default();
+        let id = env.register(PhaseProtocol, ());
+        let client = PhaseProtocolClient::new(&env, &id);
+        let admin = Address::generate(&env);
+        let token = Address::generate(&env);
+        let treasury = Address::generate(&env);
+
+        env.mock_all_auths();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
+
+        // Sin auths mockeadas: la llamada debe fallar por falta de autorización del admin.
+        env.set_auths(&[]);
+        let hash = BytesN::from_array(&env, &[7u8; 32]);
+        let res = client.try_upgrade(&hash);
+        assert!(res.is_err());
+    }
 }

@@ -148,6 +148,7 @@ export function FusionChamber() {
   const [energyLevelBp, setEnergyLevelBp] = useState<number | null>(null)
 
   const [x402Tx, setX402Tx] = useState<PaymentPhase>("idle")
+  const settlement = useChamberSettlement()
   const [genesisLoading, setGenesisLoading] = useState(false)
   const [faucetEnabled, setFaucetEnabled] = useState<boolean | null>(null)
   const [systemDesync, setSystemDesync] = useState(false)
@@ -773,43 +774,31 @@ export function FusionChamber() {
       setX402Tx("busy")
       appendLog(logs.x402Initiating)
       await delayLog([logs.receivingChallenge, logs.signingAuth, logs.settlingPayment])
-      const invoiceId = Math.floor(Math.random() * 1_000_000)
-      const txEnvelope = await buildSettleTransaction(
-        signerAddress,
-        effectivePriceStroops,
-        invoiceId,
-        collectionId,
+      const chCopy = pickCopy(lang).chamber
+      await settlement.settle(
+        { signerAddress, priceStroops: effectivePriceStroops, collectionId },
+        {
+          onStage: (stage, detail) => {
+            if (stage === "submitting") {
+              setMintingArtifact(true)
+              appendLog(logs.mintingNft)
+            }
+            if (stage === "confirming" && detail?.hash) {
+              appendLog(`${logs.tracePrefix} Transaction sent, hash: ${detail.hash.slice(0, 16)}...`)
+            }
+          },
+          translateConfirmError: (txMsg) => {
+            const friendly = humanizePhaseHostErrorMessage(
+              txMsg,
+              chCopy.phaseHostContractErrors,
+              chCopy.phaseHostContractUnknown,
+            )
+            return isPhaseInsufficientBalanceError(txMsg)
+              ? new Error(friendly ?? chCopy.phaseHostContractErrors[2] ?? txMsg)
+              : null
+          },
+        },
       )
-      const signResult = await signTransaction(txEnvelope, {
-        networkPassphrase: NETWORK_PASSPHRASE,
-        address: signerAddress,
-      })
-      if (signResult.error) throw new Error(signResult.error.message || "SIGN_FAIL")
-      const signedXdr =
-        (signResult as { signedTxXdr?: string }).signedTxXdr ||
-        (signResult as { signedTransaction?: string }).signedTransaction
-      if (!signedXdr) throw new Error("NO_SIGNED_XDR")
-      setMintingArtifact(true)
-      appendLog(logs.mintingNft)
-      const sendResult = await sendTransaction(signedXdr)
-      appendLog(`${logs.tracePrefix} Transaction sent, hash: ${String(sendResult.hash).slice(0, 16)}...`)
-
-      // Esperar resultado con mejor manejo de errores
-      try {
-        await getTransactionResult(sendResult.hash as string)
-      } catch (txErr) {
-        const txMsg = txErr instanceof Error ? txErr.message : String(txErr)
-        const ch = pickCopy(lang).chamber
-        const friendly = humanizePhaseHostErrorMessage(
-          txMsg,
-          ch.phaseHostContractErrors,
-          ch.phaseHostContractUnknown,
-        )
-        if (isPhaseInsufficientBalanceError(txMsg)) {
-          throw new Error(friendly ?? ch.phaseHostContractErrors[2] ?? txMsg)
-        }
-        throw txErr
-      }
 
       appendLog(logs.decrypting)
       await new Promise((r) => setTimeout(r, 1100))
@@ -2334,6 +2323,18 @@ export function FusionChamber() {
                         : `â–£ ${ch.executeSettlement}`}
                 </span>
               </button>
+              {settlement.status !== "idle" && (
+                <SettlementWizard
+                  copy={ch.settlementWizard}
+                  stage={settlement.stage}
+                  status={settlement.status}
+                  signerAddress={address}
+                  priceDisplay={stroopsToLiqDisplay(effectivePriceStroops)}
+                  tokenSymbol={chainTokenSymbol}
+                  hash={settlement.hash}
+                  error={settlement.error}
+                />
+              )}
             </div>
           ) : (
             <div className="relative z-10 mx-auto flex w-full max-w-[min(52rem,100%)] shrink-0 flex-col items-stretch gap-2 px-1 sm:px-2 lg:mx-0 lg:max-w-none">

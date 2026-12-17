@@ -122,6 +122,11 @@ const PHASE_HOST_CONTRACT_ERRORS_EN: readonly string[] = [
   "That PHASE NFT id does not exist (NftNotFound).",
   "You are not the on-chain owner of that NFT (NotNftOwner).",
   "Cannot transfer a PHASE NFT to yourself (SelfTransfer).",
+  "Not authorized to approve or transfer this NFT (UnauthorizedApprover).",
+  "This transfer is not approved for the caller (NotApproved).",
+  "Invalid approval request (InvalidApproval).",
+  "The owner's NFT list is out of sync (InvalidOwnerTokenList).",
+  "The protocol is already initialized; re-initialization is rejected (AlreadyInitialized).",
 ]
 
 const PHASE_HOST_CONTRACT_ERRORS_ES: readonly string[] = [
@@ -139,6 +144,11 @@ const PHASE_HOST_CONTRACT_ERRORS_ES: readonly string[] = [
   "Ese id de NFT PHASE no existe (NftNotFound).",
   "No sos el dueño on-chain de ese NFT (NotNftOwner).",
   "No podés transferir un NFT PHASE a vos mismo (SelfTransfer).",
+  "No estás autorizado para aprobar o transferir este NFT (UnauthorizedApprover).",
+  "Esta transferencia no está aprobada para quien llama (NotApproved).",
+  "Solicitud de aprobación inválida (InvalidApproval).",
+  "La lista de NFT del titular está desincronizada (InvalidOwnerTokenList).",
+  "El protocolo ya está inicializado; se rechaza la re-inicialización (AlreadyInitialized).",
 ]
 
 const PHASE_HOST_CONTRACT_UNKNOWN_EN =
@@ -622,6 +632,21 @@ export const phaseCopy: Record<
       phaseHostContractUnknown: string
       logs: ChamberLogsCopy
       artifact: ArtifactLabelsCopy
+      settlementWizard: {
+        title: string
+        stepReview: string
+        stepBuild: string
+        stepSign: string
+        stepSubmit: string
+        stepConfirm: string
+        stepDone: string
+        priceLabel: string
+        signerLabel: string
+        txHashLabel: string
+        failed: string
+        energyLabel: string
+        certificateExport: string
+      }
     }
   }
 > = {
@@ -1071,6 +1096,21 @@ export const phaseCopy: Record<
       paymentGateExplainer: "Pay {amount} PHASELQ to the Forge Agent — your artifact is generated and minted on the Stellar ledger automatically.",
       phaseHostContractErrors: PHASE_HOST_CONTRACT_ERRORS_EN,
       phaseHostContractUnknown: PHASE_HOST_CONTRACT_UNKNOWN_EN,
+      settlementWizard: {
+        title: "Settlement sequence",
+        stepReview: "Review terms",
+        stepBuild: "Build transaction",
+        stepSign: "Sign in wallet",
+        stepSubmit: "Submit to network",
+        stepConfirm: "Confirm on-chain",
+        stepDone: "Settlement complete",
+        priceLabel: "Price",
+        signerLabel: "Signer",
+        txHashLabel: "Tx hash",
+        failed: "Settlement failed",
+        energyLabel: "Energy",
+        certificateExport: "Export certificate",
+      },
       logs: {
         chamberOnline: "Chamber online — waiting for wallet…",
         walletRequest: "Connecting wallet…",
@@ -1604,6 +1644,21 @@ export const phaseCopy: Record<
       paymentGateExplainer: "Pagá {amount} PHASELQ al Forge Agent — tu artefacto se genera y se mintea en el ledger de Stellar automáticamente.",
       phaseHostContractErrors: PHASE_HOST_CONTRACT_ERRORS_ES,
       phaseHostContractUnknown: PHASE_HOST_CONTRACT_UNKNOWN_ES,
+      settlementWizard: {
+        title: "Secuencia de liquidación",
+        stepReview: "Revisar términos",
+        stepBuild: "Construir transacción",
+        stepSign: "Firmar en la wallet",
+        stepSubmit: "Enviar a la red",
+        stepConfirm: "Confirmar on-chain",
+        stepDone: "Liquidación completa",
+        priceLabel: "Precio",
+        signerLabel: "Firmante",
+        txHashLabel: "Hash de tx",
+        failed: "Falló la liquidación",
+        energyLabel: "Energía",
+        certificateExport: "Exportar certificado",
+      },
       logs: {
         chamberOnline: "Cámara en línea — esperando wallet…",
         walletRequest: "Conectando wallet…",

@@ -345,8 +345,6 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     autoFundedWalletsRef.current.add(address)
     const controller = new AbortController()
 
-    const controller = new AbortController()
-
     const autoClaimGenesis = async () => {
       const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
       const postReward = async (reward: string) => {
