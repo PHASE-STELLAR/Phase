@@ -30,6 +30,14 @@ const tokenCargo = readFileSync(
   path.join(rootDir, "contracts", "mock-token", "Cargo.toml"),
   "utf8",
 );
+const proofRelayCargo = readFileSync(
+  path.join(rootDir, "contracts", "proof-relay", "Cargo.toml"),
+  "utf8",
+);
+const explorerMetadataCargo = readFileSync(
+  path.join(rootDir, "contracts", "explorer-metadata", "Cargo.toml"),
+  "utf8",
+);
 
 function extractCargoDepVersion(toml: string, dep: string): string {
   const m = new RegExp(`${dep}\\s*=\\s*"([^"]+)"`).exec(toml);
@@ -49,6 +57,16 @@ const alignment = auditManifestAlignment({
     {
       crateName: "mock-token",
       sorobanSdkVersion: extractCargoDepVersion(tokenCargo, "soroban-sdk"),
+      wasmTarget: CANONICAL_WASM_TARGET,
+    },
+    {
+      crateName: "proof-relay",
+      sorobanSdkVersion: extractCargoDepVersion(proofRelayCargo, "soroban-sdk"),
+      wasmTarget: CANONICAL_WASM_TARGET,
+    },
+    {
+      crateName: "explorer-metadata",
+      sorobanSdkVersion: extractCargoDepVersion(explorerMetadataCargo, "soroban-sdk"),
       wasmTarget: CANONICAL_WASM_TARGET,
     },
   ],
