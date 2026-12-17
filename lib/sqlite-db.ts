@@ -493,6 +493,94 @@ CREATE TABLE IF NOT EXISTS anomaly_detections (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_anomaly_detections_metric ON anomaly_detections(metric, created_at DESC);
+
+-- phase-197: proposal/challenge state and append-only, versioned poll votes.
+CREATE TABLE IF NOT EXISTS prediction_markets (
+  id TEXT PRIMARY KEY,
+  question TEXT NOT NULL,
+  category TEXT NOT NULL,
+  collection_id INTEGER,
+  outcome_yes_pool TEXT NOT NULL,
+  outcome_no_pool TEXT NOT NULL,
+  status TEXT NOT NULL,
+  resolved_outcome TEXT,
+  closes_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  creator_wallet TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  resolution_state TEXT NOT NULL DEFAULT 'open',
+  proposed_outcome TEXT,
+  proposal_version INTEGER,
+  proposed_at INTEGER,
+  challenge_deadline INTEGER,
+  evidence_cid TEXT,
+  poll_yes INTEGER NOT NULL DEFAULT 0,
+  poll_no INTEGER NOT NULL DEFAULT 0,
+  poll_closes_at INTEGER,
+  poll_outcome TEXT,
+  finalized_at INTEGER,
+  resolution_log_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS prediction_positions (
+  id TEXT PRIMARY KEY,
+  market_id TEXT NOT NULL REFERENCES prediction_markets(id) ON DELETE CASCADE,
+  wallet TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  amount_stroops TEXT NOT NULL,
+  shares REAL NOT NULL,
+  claimed INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS prediction_market_migrations (
+  market_id TEXT PRIMARY KEY,
+  migrated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_prediction_positions_market ON prediction_positions(market_id);
+CREATE TABLE IF NOT EXISTS prediction_resolution_votes (
+  market_id TEXT NOT NULL REFERENCES prediction_markets(id) ON DELETE CASCADE,
+  voter_wallet TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK(outcome IN ('YES', 'NO')),
+  version INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (market_id, voter_wallet)
+);
+CREATE TABLE IF NOT EXISTS agent_market_maker_quotes (
+  id TEXT PRIMARY KEY,
+  agent_wallet TEXT NOT NULL,
+  collection_id INTEGER NOT NULL,
+  bid_price_stroops TEXT NOT NULL,
+  ask_price_stroops TEXT NOT NULL,
+  bid_size INTEGER NOT NULL,
+  ask_size INTEGER NOT NULL,
+  inventory_units INTEGER NOT NULL,
+  max_inventory_units INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  idempotency_key TEXT,
+  UNIQUE(agent_wallet, collection_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_quotes_active_collection
+  ON agent_market_maker_quotes(collection_id, status, updated_at DESC);
+CREATE TABLE IF NOT EXISTS buyback_burn_events (
+  id TEXT PRIMARY KEY,
+  epoch INTEGER NOT NULL,
+  amount_spent_stroops TEXT NOT NULL,
+  phaselq_burned_stroops TEXT NOT NULL,
+  source TEXT NOT NULL,
+  tx_hash TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bonding_curve_editions (
+  collection_id INTEGER PRIMARY KEY,
+  base_price_stroops TEXT NOT NULL,
+  slope_stroops TEXT NOT NULL,
+  current_supply INTEGER NOT NULL,
+  max_supply INTEGER NOT NULL,
+  reserve_stroops TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1
+);
 `;
 
 // Issue #89 (phase-140): `listings` predates the creator/royalty concept, so
@@ -576,6 +664,7 @@ export function getDb(): DatabaseSync {
     db.exec("BEGIN IMMEDIATE;");
     migrationStarted = true;
     db.exec(SCHEMA);
+    db.exec("DROP INDEX IF EXISTS idx_buyback_burn_epoch;");
     ensureListingColumns(db);
     ensureOfferColumns(db);
     // Idempotent migration for databases created before signature_verified existed.
