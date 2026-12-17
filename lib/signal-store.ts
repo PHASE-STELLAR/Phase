@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { nanoid } from "nanoid";
 import { isFeatureEnabled } from "@/lib/feature-flags";
 import { getDb } from "@/lib/sqlite-db";
@@ -67,9 +66,11 @@ export type SignalReply = {
   media?: MediaAttachment[];
 };
 
-// Issue #36: signals & signal_replies are now backed by SQLite (indexed on
-// channel+created_at, status, author_wallet, and signal_id) instead of
-// parsing the full signals.json / signal-replies.json array on every call.
+// SQLite is the only store for signals, replies, edit history, reactions and
+// polls (indexed on channel+created_at, status, author_wallet, and signal_id).
+// There is no JSON-file path. Every read-modify-write is guarded by the row
+// `version` column, or by a BEGIN IMMEDIATE transaction where several rows
+// must change together.
 
 /**
  * Thrown when a caller's expected_version is behind the stored version. Every
@@ -210,7 +211,7 @@ export async function getSignals(
     "status != 'cancelled'",
     "(scheduled_for IS NULL OR scheduled_for <= ?)",
   ];
-  const params: unknown[] = [now];
+  const params: Array<string | number> = [now];
 
   if (isModerationEnabled()) {
     conditions.push("taken_down = 0");
