@@ -52,6 +52,8 @@ pub enum PhaseError {
     BondAlreadyPosted = 37,
     NoOpenChallenge = 38,
     InvalidSchedule = 39,
+    /// `initialize` ya se ejecutó: re-inicializar permitiría re-apuntar token/tesorería y tomar el rol Admin.
+    AlreadyInitialized = 40,
 }
 
 /// Configuración de una colección creada por un usuario (factory).
@@ -119,6 +121,8 @@ pub enum DataKey {
     OperatorForAll(Address, Address),
     /// Orden estable de `token_id` por titular (enumeración estilo ERC-721 `tokenOfOwnerByIndex`).
     OwnerTokenList(Address),
+    /// Guard de inicialización única (instance storage).
+    Initialized,
     /// Rifa commit-reveal por colección (una por `collection_id`).
     Raffle(u64),
     /// Participantes en orden de entrada.
@@ -663,8 +667,25 @@ pub struct PhaseProtocol;
 #[contractimpl]
 impl PhaseProtocol {
     /// `protocol_treasury` recibe el 5% de cada settle en colecciones con creador (collection_id > 0).
-    pub fn initialize(env: Env, admin: Address, token_address: Address, required_amount: i128, protocol_treasury: Address) {
+    pub fn initialize(
+        env: Env,
+        admin: Address,
+        token_address: Address,
+        required_amount: i128,
+        protocol_treasury: Address,
+    ) -> Result<(), PhaseError> {
+        // Guard de única inicialización. También detecta despliegues previos al guard
+        // (Admin en instance o token autorizado en persistent) para que su estado siga protegido.
+        if env.storage().instance().has(&DataKey::Initialized)
+            || env.storage().instance().has(&symbol_short!("Admin"))
+            || env.storage().persistent().has(&DataKey::AuthorizedToken)
+        {
+            return Err(PhaseError::AlreadyInitialized);
+        }
+
         admin.require_auth();
+
+        env.storage().instance().set(&DataKey::Initialized, &true);
 
         env.storage()
             .persistent()
@@ -686,13 +707,15 @@ impl PhaseProtocol {
             .persistent()
             .set(&DataKey::ProtocolTreasury, &protocol_treasury);
 
-        env.events().publish(
-            (Symbol::new(&env, "initialized"), admin.clone()),
-            (token_address, required_amount),
-        );
-
         // Store admin for in-place WASM upgrades.
         env.storage().instance().set(&symbol_short!("Admin"), &admin);
+
+        env.events().publish(
+            (Symbol::new(&env, "initialized"), admin.clone()),
+            (token_address, required_amount, protocol_treasury),
+        );
+
+        Ok(())
     }
 
     /// Replace the contract WASM in-place (preserves all storage). Only callable by the
@@ -704,6 +727,10 @@ impl PhaseProtocol {
             .get(&symbol_short!("Admin"))
             .expect("Admin not set — call initialize first");
         admin.require_auth();
+        env.events().publish(
+            (Symbol::new(&env, "upgraded"), admin),
+            new_wasm_hash.clone(),
+        );
         env.deployer().update_current_contract_wasm(new_wasm_hash);
     }
 

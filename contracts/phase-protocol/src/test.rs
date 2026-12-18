@@ -283,3 +283,92 @@ fn bond_challenge_slash_compensates_and_rejection_forfeits_stake() {
     assert_eq!(f.client.try_release_listing_bond(&r2), Err(Ok(PhaseError::BondNotActive)));
     let _ = &f.admin;
 }
+
+mod init_guard {
+    use super::super::*;
+    use soroban_sdk::testutils::Address as _;
+    use soroban_sdk::{BytesN, Env};
+
+    fn setup() -> (Env, PhaseProtocolClient<'static>, Address, Address, Address) {
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = env.register(PhaseProtocol, ());
+        let client = PhaseProtocolClient::new(&env, &id);
+        let admin = Address::generate(&env);
+        let token = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        (env, client, admin, token, treasury)
+    }
+
+    #[test]
+    fn initialize_succeeds_once() {
+        let (_env, client, admin, token, treasury) = setup();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
+    }
+
+    #[test]
+    fn second_initialize_reverts_with_already_initialized() {
+        let (env, client, admin, token, treasury) = setup();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
+
+        let attacker = Address::generate(&env);
+        let evil_token = Address::generate(&env);
+        let res = client.try_initialize(&attacker, &evil_token, &1i128, &attacker);
+        assert_eq!(res, Err(Ok(PhaseError::AlreadyInitialized)));
+    }
+
+    #[test]
+    fn second_initialize_same_args_also_reverts() {
+        let (_env, client, admin, token, treasury) = setup();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
+        let res = client.try_initialize(&admin, &token, &1_000i128, &treasury);
+        assert_eq!(res, Err(Ok(PhaseError::AlreadyInitialized)));
+    }
+
+    #[test]
+    fn reinit_does_not_change_admin_or_state() {
+        let (env, client, admin, token, treasury) = setup();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
+        let attacker = Address::generate(&env);
+        let _ = client.try_initialize(&attacker, &token, &1i128, &attacker);
+
+        let stored: Address = env.as_contract(&client.address, || {
+            env.storage().instance().get(&symbol_short!("Admin")).unwrap()
+        });
+        assert_eq!(stored, admin);
+        let req: i128 = env.as_contract(&client.address, || {
+            env.storage().persistent().get(&DataKey::RequiredAmount).unwrap()
+        });
+        assert_eq!(req, 1_000i128);
+    }
+
+    #[test]
+    fn initialize_blocked_on_pre_guard_deployment_state() {
+        // Simula un contrato desplegado antes del guard: Admin presente, sin flag Initialized.
+        let (env, client, admin, token, treasury) = setup();
+        env.as_contract(&client.address, || {
+            env.storage().instance().set(&symbol_short!("Admin"), &admin);
+        });
+        let res = client.try_initialize(&admin, &token, &1i128, &treasury);
+        assert_eq!(res, Err(Ok(PhaseError::AlreadyInitialized)));
+    }
+
+    #[test]
+    fn upgrade_requires_admin_auth() {
+        let env = Env::default();
+        let id = env.register(PhaseProtocol, ());
+        let client = PhaseProtocolClient::new(&env, &id);
+        let admin = Address::generate(&env);
+        let token = Address::generate(&env);
+        let treasury = Address::generate(&env);
+
+        env.mock_all_auths();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
+
+        // Sin auths mockeadas: la llamada debe fallar por falta de autorización del admin.
+        env.set_auths(&[]);
+        let hash = BytesN::from_array(&env, &[7u8; 32]);
+        let res = client.try_upgrade(&hash);
+        assert!(res.is_err());
+    }
+}
