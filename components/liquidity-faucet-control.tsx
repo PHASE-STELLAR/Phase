@@ -1,9 +1,11 @@
 "use client"
 
 import { albedoImplicitTxAllowed, isAlbedoSelectedInKit } from "@/lib/albedo-intent-client"
+import { isXBullSelected } from "@/lib/xbull-adapter"
 import { useCallback, useEffect, useState } from "react"
 import { createPortal } from "react-dom"
-import { signTransaction } from "@/lib/stellar-wallet-kit"
+import { isHardwareWalletSelected, signTransaction } from "@/lib/stellar-wallet-kit"
+
 import { toast } from "sonner"
 import { useLang } from "@/components/lang-context"
 import { TokenIcon } from "@/components/token-icon"
@@ -11,7 +13,7 @@ import {
   buildClassicTrustlineTransactionXdr,
   parseSignedTxXdr,
 } from "@/lib/classic-liq"
-import { humanizePhaseHostErrorMessage } from "@/lib/phase-host-error"
+import { humanizePhaseError } from "@/lib/phase-error-presentation"
 import { pickCopy } from "@/lib/phase-copy"
 import { extractBaseAddress } from "@stellar/stellar-sdk"
 import {
@@ -23,6 +25,8 @@ import {
 } from "@/lib/phase-protocol"
 import { playTacticalUiClick } from "@/lib/tactical-ui-click"
 import { cn } from "@/lib/utils"
+import { albedoRetiredSignMessage, isAlbedoRetired } from "@/lib/albedo-sunset"
+import { ExplorerEnrichmentPanel } from "@/components/explorer-enrichment-panel"
 
 function comparableStellarAccountG(addr: string): string {
   const t = addr.trim()
@@ -113,14 +117,16 @@ export function LiquidityFaucetControl({
   const logs = ch.logs
   const normalizeToastError = useCallback(
     (msg: string) => {
-      const h = humanizePhaseHostErrorMessage(msg, ch.phaseHostContractErrors, ch.phaseHostContractUnknown)
+      const h = humanizePhaseError(msg, ch.phaseHostContractErrors, ch.phaseHostContractUnknown, lang)
       if (h) return h
       return isPhaseUnauthorizedError(msg) ? ch.biometricTrustGateClosed : msg
     },
-    [ch.biometricTrustGateClosed, ch.phaseHostContractErrors, ch.phaseHostContractUnknown],
+    [ch.biometricTrustGateClosed, ch.phaseHostContractErrors, ch.phaseHostContractUnknown, lang],
   )
 
   const [status, setStatus] = useState<FaucetStatusResponse | null>(null)
+  /** phase-220: last public tx hash shown through the explorer panel. */
+  const [lastTxHash, setLastTxHash] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadingReward, setLoadingReward] = useState<RewardType | null>(null)
   const [rewardFlowPhase, setRewardFlowPhase] = useState<RewardFlowPhase>("idle")
@@ -258,9 +264,24 @@ export function LiquidityFaucetControl({
       return false
     }
     onNarrativeLog?.(L.classicTrustlineEstablishing)
-    onNarrativeLog?.(L.classicTrustlineFreighter)
+    if (isXBullSelected()) {
+      onNarrativeLog?.("xBull: Confirm trustline in extension/web")
+    } else if (isHardwareWalletSelected()) {
+      onNarrativeLog?.("Ledger: Review and confirm trustline on hardware device screen")
+    } else {
+      onNarrativeLog?.(L.classicTrustlineFreighter)
+    }
+
     setRewardFlowPhase("trustline")
+
     try {
+      // Spike 626: retired Albedo never reaches the implicit-session probe.
+      if (isAlbedoSelectedInKit() && isAlbedoRetired()) {
+        const retiredMsg = albedoRetiredSignMessage()
+        onNarrativeLog?.(retiredMsg)
+        toast.error(retiredMsg)
+        return false
+      }
       if (isAlbedoSelectedInKit() && !(await albedoImplicitTxAllowed(address))) {
         onNarrativeLog?.(chamber.rewardsTrustlineAlbedoImplicitRequired)
         toast.error(chamber.rewardsTrustlineAlbedoImplicitRequired)
@@ -367,7 +388,10 @@ export function LiquidityFaucetControl({
             : `[ REWARD_CREDITED ] +${amount} PHASELQ`
         onNarrativeLog?.(logs.faucetOk)
         onNarrativeLog?.(line)
-        if (data.hash) onNarrativeLog?.(`${logs.tracePrefix} ${data.hash}`)
+        if (data.hash) {
+          setLastTxHash(data.hash)
+          onNarrativeLog?.(`${logs.tracePrefix} ${data.hash}`)
+        }
         toast.success(line, {
           icon: <TokenIcon className="h-4 w-4" pulse />,
         })
@@ -437,7 +461,10 @@ export function LiquidityFaucetControl({
           ? `NFT enviado a tu wallet${hash ? `. Hash: ${hash}` : ""}`
           : `NFT sent to your wallet${hash ? `. Hash: ${hash}` : ""}`,
       )
-      if (hash) onNarrativeLog?.(`${logs.tracePrefix} ${hash}`)
+      if (hash) {
+        setLastTxHash(hash)
+        onNarrativeLog?.(`${logs.tracePrefix} ${hash}`)
+      }
       setNftCollectEligibility({
         status: "ready",
         viewerIsOwner: true,
@@ -729,6 +756,7 @@ export function LiquidityFaucetControl({
           </button>
         </div>
       )}
+      {lastTxHash ? <ExplorerEnrichmentPanel hash={lastTxHash} compact={compact} /> : null}
       {freighterNftCollect && address && nftCollectEligibility?.status === "loading" ? (
         <div
           className={cn(

@@ -4,6 +4,8 @@ import { z } from "zod"
 import { isFeatureEnabled, flagRollbackNote } from "@/lib/feature-flags"
 import { readJsonFile, updateStore, updateStoreWithReader } from "@/lib/json-store"
 import { serverDataJsonPath } from "@/lib/server-data-paths"
+import { isAnalyticsWarehouseEnabled, recordWarehouseEvent } from "@/lib/analytics-warehouse"
+import { isFunnelRetentionEnabled, computeFunnelRetention, type FunnelRetentionReport } from "@/lib/funnel-retention"
 
 export type NotificationType =
   | "mint_in_collection"
@@ -21,6 +23,16 @@ export type NotificationType =
   | "content_takedown"
   | "royalty_payout"
   | "signal_reaction"
+  // phase-142/146/147
+  | "exhibition_published"
+  | "moderation_hold"
+  | "moderation_appeal_resolved"
+  | "quest_arc_generated"
+  | "quest_arc_completed"
+  // phase-143 winback reactivation hook
+  | "winback_reactivation"
+  // phase-255 watchlist price-drop alert
+  | "watchlist_price_drop"
 
 export type Notification = {
   id: string
@@ -29,12 +41,18 @@ export type Notification = {
   read: boolean
   created_at: number
   data: Record<string, unknown>
+  event_key?: string
 }
 
 type NotificationStore = Record<string, Notification[]>
+type NotificationStoreVersioned = {
+  version: number
+  notifications: Record<string, Notification[]>
+}
 type GatewayAuthRotationStore = Record<string, GatewayAuthRotation>
 
 const MAX_PER_WALLET = 50
+const NOTIFICATION_STORE_VERSION = 1
 // phase-98: profile-level notification preferences.
 // Rollback: unset NEXT_PUBLIC_FEATURE_PHASE_98 / FEATURE_PHASE_98; existing notifications remain readable.
 export type NotificationPreferences = {
@@ -62,6 +80,15 @@ export function isPhase128Enabled(): boolean {
 
 export function phase128RollbackNote(): string {
   return flagRollbackNote("phase-128")
+}
+
+function isPhase284Enabled(): boolean {
+  return isFeatureEnabled("phase-284")
+}
+
+function generateEventKey(type: NotificationType, data: Record<string, unknown>): string {
+  const relevantData = JSON.stringify({ type, ...data })
+  return createHash("sha256").update(relevantData, "utf8").digest("hex").slice(0, 16)
 }
 
 export const GatewayAuthRotationSchema = z.object({
@@ -172,7 +199,7 @@ export async function saveNotificationPreferences(
 ): Promise<NotificationPreferences> {
   // Read the merged defaults inside the lock so two concurrent preference
   // updates cannot both start from the same base and lose one field.
-  return updateStore<NotificationPreferenceStore, NotificationPreferences>(
+  const res = await updateStore<NotificationPreferenceStore, NotificationPreferences>(
     "notificationPreferences",
     (store) => {
       const current = {
@@ -188,6 +215,17 @@ export async function saveNotificationPreferences(
       return next
     },
   )
+
+  if (isAnalyticsWarehouseEnabled(wallet)) {
+    void recordWarehouseEvent({
+      surface: "notifications",
+      stage: "preferences_updated",
+      wallet,
+      metadata: { enabled: preferences.enabled },
+    }).catch(() => {})
+  }
+
+  return res
 }
 
 export async function shouldStoreNotification(wallet: string, type: NotificationType): Promise<boolean> {
@@ -208,6 +246,8 @@ export async function createNotification(
 ): Promise<void> {
   if (!(await shouldStoreNotification(wallet, type))) return
 
+  const eventKey = isPhase284Enabled() ? generateEventKey(type, data) : undefined
+
   const notif: Notification = {
     id: randomUUID(),
     wallet,
@@ -215,12 +255,30 @@ export async function createNotification(
     read: false,
     created_at: Date.now(),
     data,
+    event_key: eventKey,
   }
+
   await updateStore<NotificationStore>("notifications", (store) => {
     const list = store[wallet] ?? []
-    // Prepend newest first; cap at MAX_PER_WALLET
+
+    if (isPhase284Enabled() && eventKey) {
+      const existingIndex = list.findIndex((n) => n.event_key === eventKey)
+      if (existingIndex >= 0) {
+        list.splice(existingIndex, 1)
+      }
+    }
+
     store[wallet] = [notif, ...list].slice(0, MAX_PER_WALLET)
   })
+
+  if (isAnalyticsWarehouseEnabled(wallet)) {
+    void recordWarehouseEvent({
+      surface: "notifications",
+      stage: "notification_created",
+      wallet,
+      metadata: { notificationId: notif.id, type, eventKey },
+    }).catch(() => {})
+  }
 }
 
 export async function createNotificationBatch(
@@ -274,24 +332,65 @@ export async function getNotifications(wallet: string, limit = 30): Promise<Noti
 }
 
 export async function markRead(wallet: string, notificationId: string): Promise<void> {
+  const { assertNoLegalHold } = await import("@/lib/legal-hold");
+  await assertNoLegalHold("wallet", wallet, "mark_read");
   await updateStore<NotificationStore>("notifications", (store) => {
     const list = store[wallet]
     if (!list) return
     store[wallet] = list.map((n) => (n.id === notificationId ? { ...n, read: true } : n))
   })
+  if (isAnalyticsWarehouseEnabled(wallet)) {
+    void recordWarehouseEvent({
+      surface: "notifications",
+      stage: "notification_read",
+      wallet,
+      metadata: { notificationId },
+    }).catch(() => {})
+  }
 }
 
 export async function markAllRead(wallet: string): Promise<void> {
+  const { assertNoLegalHold } = await import("@/lib/legal-hold");
+  await assertNoLegalHold("wallet", wallet, "mark_all_read");
   await updateStore<NotificationStore>("notifications", (store) => {
     const list = store[wallet]
     if (!list) return
     store[wallet] = list.map((n) => ({ ...n, read: true }))
   })
+  if (isAnalyticsWarehouseEnabled(wallet)) {
+    void recordWarehouseEvent({
+      surface: "notifications",
+      stage: "all_read",
+      wallet,
+    }).catch(() => {})
+  }
 }
 
 export async function getUnreadCount(wallet: string): Promise<number> {
   const store = await readStore()
   return (store[wallet] ?? []).filter((n) => !n.read).length
+}
+
+export async function getUnreadCountWithDedup(wallet: string): Promise<number> {
+  if (!isPhase284Enabled()) {
+    return getUnreadCount(wallet)
+  }
+
+  const store = await readStore()
+  const notifications = store[wallet] ?? []
+  const seenEventKeys = new Set<string>()
+  let unreadCount = 0
+
+  for (const notif of notifications) {
+    if (notif.read) continue
+    const key = notif.event_key || notif.id
+    if (!seenEventKeys.has(key)) {
+      seenEventKeys.add(key)
+      unreadCount++
+    }
+  }
+
+  return unreadCount
 }
 
 // ── module #53 (phase-53): faucet analytics — claim funnel metrics ─────────
@@ -397,6 +496,16 @@ export async function recordFaucetFunnelEvent(
     ts: parsed.data.ts ?? opts.now ?? Date.now(),
     reason: parsed.data.reason ?? null,
   }
+  if (isAnalyticsWarehouseEnabled(event.wallet ?? undefined)) {
+    void recordWarehouseEvent({
+      surface: "faucet",
+      stage: event.stage,
+      wallet: event.wallet,
+      session_id: event.session_id,
+      ts: event.ts,
+      reason: event.reason,
+    }).catch(() => {})
+  }
   return updateStoreWithReader<FaucetFunnelStore, FaucetFunnelEvent>(
     "faucetFunnelEvents",
     (raw) => {
@@ -472,6 +581,14 @@ export async function getFaucetFunnelAnalytics(opts: { windowMs?: number; now?: 
   return computeClaimFunnel(store.events, opts)
 }
 
+/**
+ * phase-177 / Spike 611: Funnel analytics v2 with Day-N retention cohorts,
+ * wallet-age bands, and sybil-weighted cohort analytics.
+ */
+export async function getRetentionCohortsAnalytics(opts: { windowMs?: number; now?: number } = {}): Promise<FunnelRetentionReport> {
+  return computeFunnelRetention(opts)
+}
+
 export function auditFaucetAnalyticsWiring(): { ok: boolean; note: string } {
   if (!isFaucetAnalyticsEnabled()) {
     return { ok: true, note: "[phase-53] faucet claim-funnel analytics disabled; nothing to audit." }
@@ -490,4 +607,23 @@ export function auditFaucetAnalyticsWiring(): { ok: boolean; note: string } {
   } catch (e) {
     return { ok: false, note: `[phase-53] funnel analytics schema drift (unexpected, report): ${e instanceof Error ? e.message : String(e)}` }
   }
+}
+
+// ── Spikes 672/675 (flag-gated): scheduled-start + price-tick notification types ──
+// Fan-out stays instant + capped at 50/wallet; drops enqueue a start dispatch and dutch
+// sends tick updates only to watchers. Types only — no dispatch change when flags off.
+export type SpikeNotificationKind = "drop_started" | "drop_queue_position" | "dutch_tick";
+export function spikeNotificationType(kind: SpikeNotificationKind): string {
+  return kind;
+}
+
+/**
+ * phase-167 / Spike 634: Export notifications and preferences for GDPR Article 20 data portability.
+ */
+export async function exportNotificationsForWallet(
+  wallet: string,
+): Promise<{ items: Notification[]; preferences: NotificationPreferences }> {
+  const items = await getNotifications(wallet);
+  const preferences = await getNotificationPreferences(wallet);
+  return { items, preferences };
 }

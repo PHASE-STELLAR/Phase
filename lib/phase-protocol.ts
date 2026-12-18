@@ -18,6 +18,8 @@ import {
   xdr,
 } from "@stellar/stellar-sdk"
 import { validatePhaseEnv, formatEnvValidationErrors } from "@/lib/env-validation"
+import { buildReadKey } from "@/lib/soroban-read-coalescer"
+import { isRpcBatchingEnabled, readThroughSharedCache } from "@/lib/rpc-batch"
 import {
   DEFAULT_LIQUIDITY_ASSET_CODE,
   DEFAULT_LIQUIDITY_ISSUER,
@@ -26,6 +28,7 @@ import {
 } from "@/lib/phase-contract-defaults"
 import { getGatewayHealthSnapshot as _getGatewayHealthSnapshot, recordGatewayLatency as _recordGatewayLatency } from "@/lib/gateway-health"
 import { withHorizonBulkhead } from "@/lib/horizon-bulkhead"
+import { formatDecimalAmount, isDecimalAmountParsingEnabled, tryParseDecimalAmount } from "@/lib/decimal-amount"
 
 // ── phase-121: gateway health dashboard (isolated, flag-gated) ──
 // Operators cannot see which gateway is slow. Scoring lives in @/lib/gateway-health;
@@ -561,6 +564,26 @@ async function simulateContractCall(
   args: xdr.ScVal[],
   feeSourceGAddress: string,
 ): Promise<unknown> {
+  if (isRpcBatchingEnabled()) {
+    // phase-209: identical reads share one value (and one in-flight request)
+    // across instances. Keys use the base64 XDR of each argument, so two
+    // callers with the same logical args converge on one cache entry.
+    const key = buildReadKey(contractId, method, args.map((arg) => arg.toString()))
+    return readThroughSharedCache(
+      key,
+      () => simulateOnce(contractId, method, args, feeSourceGAddress),
+      { staleOnError: true },
+    )
+  }
+  return simulateOnce(contractId, method, args, feeSourceGAddress)
+}
+
+async function simulateOnce(
+  contractId: string,
+  method: string,
+  args: xdr.ScVal[],
+  feeSourceGAddress: string,
+): Promise<unknown> {
   const server = getRpc()
   const acc = await rpcGetAccountForSimulation(server, feeSourceGAddress)
   const c = new Contract(contractId)
@@ -708,12 +731,20 @@ export type CollectionInfo = {
 
 /** Convierte cantidad LIQ humana (ej. 1 o 1.5) a stroops (7 decimales). */
 export function liqToStroops(liq: string): string {
+  if (isDecimalAmountParsingEnabled()) {
+    const parsed = tryParseDecimalAmount(liq, { acceptComma: true, rounding: "half-up" })
+    return parsed.ok ? parsed.units.toString() : "0"
+  }
   const n = parseFloat(liq.replace(",", "."))
   if (Number.isNaN(n) || n <= 0) return "0"
   return Math.round(n * 10_000_000).toString()
 }
 
 export function stroopsToLiqDisplay(stroops: string): string {
+  if (isDecimalAmountParsingEnabled()) {
+    const parsed = tryParseDecimalAmount(stroops, { decimals: 0, allowZero: true, allowNegative: true, max: 2n ** 127n })
+    return parsed.ok ? formatDecimalAmount(parsed.units, { fractionDigits: 2 }) : "0.00"
+  }
   const v = parseInt(stroops, 10)
   if (Number.isNaN(v)) return "0.00"
   return (v / 10_000_000).toFixed(2)
@@ -2506,3 +2537,72 @@ export function isStellarDesyncError(message: string) {
     m.includes("method not found")
   )
 }
+
+
+// ── Spikes 672-675 (flag-gated pure helpers; no chain change when flags off) ──
+// Rollback: unset phase-editions / phase-collab-splits / phase-timed-drops /
+// phase-dutch-auction → callers fall back to legacy fixed-price / single-creator paths.
+
+export type EditionInfo = { edition_number?: number; edition_size?: number; is_artist_proof?: boolean; supply_mode?: 'limited' | 'open' };
+export type DutchQuoteInput = { start_price: number; floor_price: number; listed_at: number; end_at: number };
+
+/** Spike 673: 'Edition X/Y' or 'Artist Proof'. Null when uneditioned (legacy). */
+export function editionLabel(e: EditionInfo): string | null {
+  if (e.is_artist_proof) return 'Artist Proof';
+  if (e.edition_number != null && e.edition_size != null) return `Edition ${e.edition_number}/${e.edition_size}`;
+  if (e.edition_number != null) return `Edition ${e.edition_number}`;
+  return null;
+}
+
+/** Spike 675: off-chain mirror of on-chain dutch_quote (linear decay, floor-bound). */
+export function dutchQuoteAt(q: DutchQuoteInput, now = Date.now()): number {
+  if (now <= q.listed_at) return q.start_price;
+  if (now >= q.end_at || q.end_at <= q.listed_at) return q.floor_price;
+  const t = (now - q.listed_at) / (q.end_at - q.listed_at);
+  return Math.max(q.floor_price, q.start_price - (q.start_price - q.floor_price) * t);
+}
+
+/** Spike 675: slippage guard — quote older than maxAgeMs is stale (reject, do not settle). */
+export function isDutchQuoteStale(quotedAt: number, now = Date.now(), maxAgeMs = 60_000): boolean {
+  return now - quotedAt > maxAgeMs;
+}
+
+/** Spike 672: drop-window gate. Null bounds = always live (legacy collections). */
+export function isDropLive(drop_start_at: number | null | undefined, drop_end_at: number | null | undefined, now = Date.now()): boolean {
+  if (drop_start_at != null && now < drop_start_at) return false;
+  if (drop_end_at != null && now > drop_end_at) return false;
+  return true;
+}
+
+/** Spike 674: validate N-way payees (sum bps <= 10000, max 20, G-addresses). */
+export function validateSplitPayees(payees: Array<{ wallet: string; bps: number }>): { valid: boolean; error?: string } {
+  if (payees.length === 0) return { valid: false, error: 'at least one payee required' };
+  if (payees.length > 20) return { valid: false, error: 'too many payees (max 20)' };
+  let total = 0;
+  for (const p of payees) {
+    if (!/^G[A-Z2-7]{55}$/.test(p.wallet)) return { valid: false, error: 'invalid payee wallet' };
+    if (!Number.isInteger(p.bps) || p.bps <= 0) return { valid: false, error: 'bps must be a positive integer' };
+    total += p.bps;
+  }
+  if (total > 10000) return { valid: false, error: 'split bps exceed 10000' };
+  return { valid: true };
+}
+
+/** Map new on-chain spike errors to normalized UI codes (preserves #13 mapping). */
+export function spikeContractErrorCode(message: string): string | null {
+  if (/Contract\s*,\s*#18\b/.test(message)) return 'EDITION_SUPPLY_EXHAUSTED';
+  if (/Contract\s*,\s*#19\b/.test(message)) return 'DROP_NOT_LIVE';
+  if (/Contract\s*,\s*#20\b/.test(message)) return 'INVALID_SPLIT_PAYEES';
+  if (/Contract\s*,\s*#21\b/.test(message)) return 'DUTCH_QUOTE_STALE';
+  return null;
+}
+
+export {
+  CANONICAL_SOROBAN_ABI_VERSION,
+  CANONICAL_SOROBAN_SDK_MAJOR,
+  CANONICAL_STELLAR_CLI_VERSION,
+  CANONICAL_STELLAR_SDK_MAJOR,
+  CANONICAL_WASM_TARGET,
+  isDependencyCadenceEnabled,
+} from "@/lib/dependency-cadence-shared"
+

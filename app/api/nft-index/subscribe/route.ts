@@ -1,3 +1,4 @@
+import { serverLog } from "@/lib/server-logger"
 import { NextRequest, NextResponse } from "next/server"
 import { phaseProtocolContractIdForServer } from "@/lib/phase-protocol"
 
@@ -68,7 +69,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // echo before we register anything with Mercury.
   const urlCheck = validateWebhookUrl(webhookUrl)
   if (!urlCheck.ok) {
-    console.warn(
+    serverLog.warn(
       JSON.stringify({
         timestamp: new Date().toISOString(),
         level: "warn",
@@ -82,7 +83,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const challenge = crypto.randomUUID()
   const challengeOk = await verifyWebhookChallenge(webhookUrl, challenge)
   if (!challengeOk) {
-    console.warn(
+    serverLog.warn(
       JSON.stringify({
         timestamp: new Date().toISOString(),
         level: "warn",
@@ -157,8 +158,21 @@ export function validateWebhookUrl(
   if (/^\d+$/.test(host) || /^\[/.test(host) || host.includes(":")) {
     return { ok: false, error: "webhookUrl must use a public hostname", reason: "ip_literal" }
   }
-  if (host === "169.254.169.254" || host.startsWith("10.") || host.startsWith("192.168.")) {
-    return { ok: false, error: "webhookUrl must use a public hostname", reason: "private_network" }
+  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])]
+    if (a === 127 || a === 0) {
+      return { ok: false, error: "webhookUrl host is not routable", reason: "loopback" }
+    }
+    const isPrivate =
+      a === 10 ||
+      (a === 100 && b >= 64 && b <= 127) || // CGNAT
+      (a === 169 && b === 254) || // link-local, incl. cloud metadata
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    if (isPrivate) {
+      return { ok: false, error: "webhookUrl must use a public hostname", reason: "private_network" }
+    }
   }
   return { ok: true, url }
 }

@@ -1,3 +1,4 @@
+import { serverLog } from "@/lib/server-logger"
 /**
  * GET /api/jobs/[txHash]
  *
@@ -17,6 +18,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { getGenerationJobByTxHash } from "@/lib/generation-job-store"
+import { isAnalyticsWarehouseEnabled, recordWarehouseEvent } from "@/lib/analytics-warehouse"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -45,6 +47,15 @@ export async function GET(
       )
     }
 
+    if (isAnalyticsWarehouseEnabled(job.payerAddress)) {
+      void recordWarehouseEvent({
+        surface: "forge",
+        stage: "forge_polling",
+        wallet: job.payerAddress ?? null,
+        metadata: { jobId: job.id, txHash: job.txHash, status: job.status },
+      }).catch(() => {})
+    }
+
     return NextResponse.json(
       {
         found: true,
@@ -63,7 +74,7 @@ export async function GET(
     )
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    console.error("[jobs/txHash] Error reading job store:", msg)
+    serverLog.error("[jobs/txHash] Error reading job store:", msg)
     return NextResponse.json(
       { found: false, error: "Internal error reading job status" },
       { status: 500, headers: { "Cache-Control": "no-store" } },

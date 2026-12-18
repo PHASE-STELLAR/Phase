@@ -16,6 +16,33 @@ import { serverDataJsonPath } from "@/lib/server-data-paths";
 let db: DatabaseSync | null = null;
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS compliance_credentials (
+  wallet_hash TEXT PRIMARY KEY,
+  subject_hash TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('verified', 'revoked')),
+  expires_at INTEGER NOT NULL,
+  version INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_compliance_subject ON compliance_credentials(subject_hash);
+CREATE TABLE IF NOT EXISTS compliance_webhooks (id TEXT PRIMARY KEY, received_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tax_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_key TEXT NOT NULL UNIQUE,
+  wallet TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('acquisition','disposal','royalty','reward')),
+  asset TEXT NOT NULL,
+  amount_stroops TEXT NOT NULL,
+  basis_stroops TEXT,
+  tx_hash TEXT,
+  occurred_at INTEGER NOT NULL,
+  verified INTEGER NOT NULL DEFAULT 0,
+  wash_flagged INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_tax_wallet_time ON tax_events(wallet, occurred_at, seq);
+CREATE INDEX IF NOT EXISTS idx_tax_wallet_asset ON tax_events(wallet, asset, occurred_at, seq);
+CREATE TABLE IF NOT EXISTS tax_export_nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tax_export_rate (wallet TEXT NOT NULL, minute INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(wallet, minute));
+CREATE TABLE IF NOT EXISTS tax_export_audit (id TEXT PRIMARY KEY, wallet TEXT NOT NULL, exported_at INTEGER NOT NULL, snapshot INTEGER NOT NULL, policy TEXT NOT NULL, nonce TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS listings (
   id              TEXT PRIMARY KEY,
   token_id        INTEGER NOT NULL,
@@ -187,6 +214,357 @@ CREATE INDEX IF NOT EXISTS idx_royalty_payouts_creator
   ON royalty_payouts (creator_wallet, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_royalty_payouts_listing
   ON royalty_payouts (listing_id);
+
+CREATE TABLE IF NOT EXISTS ve_locks (
+  wallet              TEXT PRIMARY KEY,
+  amount_stroops      TEXT NOT NULL,
+  lock_start          INTEGER NOT NULL,
+  lock_end            INTEGER NOT NULL,
+  ve_weight           REAL NOT NULL,
+  last_claim_epoch    INTEGER NOT NULL DEFAULT 0,
+  created_at          INTEGER NOT NULL,
+  updated_at          INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ve_locks_end
+  ON ve_locks (lock_end);
+
+CREATE TABLE IF NOT EXISTS ve_fee_distribution (
+  epoch_id            INTEGER PRIMARY KEY,
+  total_fees_stroops  TEXT NOT NULL,
+  total_ve_weight     REAL NOT NULL,
+  fee_per_weight      REAL NOT NULL,
+  created_at          INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gauge_votes (
+  id                  TEXT PRIMARY KEY,
+  epoch               INTEGER NOT NULL,
+  wallet              TEXT NOT NULL,
+  collection_id       INTEGER NOT NULL,
+  weight_bps          INTEGER NOT NULL,
+  effective_ve_weight REAL NOT NULL,
+  updated_at          INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gauge_votes_epoch_col
+  ON gauge_votes (epoch, collection_id);
+CREATE INDEX IF NOT EXISTS idx_gauge_votes_wallet_epoch
+  ON gauge_votes (wallet, epoch);
+
+CREATE TABLE IF NOT EXISTS gauge_epoch_aggregates (
+  epoch               INTEGER NOT NULL,
+  collection_id       INTEGER NOT NULL,
+  total_ve_weight     REAL NOT NULL,
+  allocated_budget_stroops TEXT NOT NULL,
+  PRIMARY KEY (epoch, collection_id)
+);
+-- phase-142: curator-authored exhibitions. The hang (ordered tokens + wall
+-- text) is one JSON column so a show is published or rotated as one versioned
+-- row; there is no partial hang to observe. input_hash is the deterministic
+-- selection fingerprint, so a retried draft request returns the same draft
+-- instead of paying for a second model call.
+CREATE TABLE IF NOT EXISTS exhibitions (
+  id               TEXT PRIMARY KEY,
+  scope            TEXT NOT NULL,
+  status           TEXT NOT NULL DEFAULT 'draft',
+  version          INTEGER NOT NULL DEFAULT 1,
+  lang             TEXT NOT NULL,
+  title            TEXT NOT NULL,
+  statement        TEXT NOT NULL,
+  theme_json       TEXT NOT NULL,
+  hang_json        TEXT NOT NULL,
+  cover_token_id   INTEGER NOT NULL,
+  input_hash       TEXT NOT NULL,
+  model_id         TEXT,
+  prompt_hash      TEXT,
+  text_source      TEXT NOT NULL,
+  created_at       INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL,
+  published_at     INTEGER,
+  rotated_at       INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_exhibitions_scope_status
+  ON exhibitions (scope, status, published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_exhibitions_input
+  ON exhibitions (input_hash, lang, status);
+
+-- phase-143: every suggestion the oracle shows (or withholds, for the control
+-- arm) and what the seller then did with it. outcome is written once, by a
+-- conditional UPDATE, so a retried listing POST cannot record it twice.
+CREATE TABLE IF NOT EXISTS price_suggestions (
+  id                 TEXT PRIMARY KEY,
+  seller_wallet      TEXT NOT NULL,
+  collection_id      INTEGER NOT NULL,
+  token_id           INTEGER,
+  arm                TEXT NOT NULL,
+  level              TEXT NOT NULL,
+  suggested_phaselq  REAL,
+  p25_phaselq        REAL,
+  p75_phaselq        REAL,
+  comp_ids_json      TEXT NOT NULL,
+  effective_comps    REAL NOT NULL,
+  created_at         INTEGER NOT NULL,
+  outcome            TEXT,
+  listing_id         TEXT,
+  listed_price       REAL,
+  outcome_at         INTEGER,
+  sold_at            INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_price_suggestions_seller
+  ON price_suggestions (seller_wallet, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_price_suggestions_listing
+  ON price_suggestions (listing_id);
+CREATE INDEX IF NOT EXISTS idx_price_suggestions_arm
+  ON price_suggestions (arm, created_at);
+
+-- phase-146: one row per screened revision of a signal or reply. The signal
+-- row is never mutated by the AI; visibility lives here so unsetting the flag
+-- leaves signals exactly as they were written.
+CREATE TABLE IF NOT EXISTS moderation_queue (
+  id             TEXT PRIMARY KEY,
+  target_kind    TEXT NOT NULL,
+  target_id      TEXT NOT NULL,
+  author_wallet  TEXT NOT NULL,
+  text_hash      TEXT NOT NULL,
+  has_media      INTEGER NOT NULL DEFAULT 0,
+  state          TEXT NOT NULL,
+  decision       TEXT,
+  visibility     TEXT NOT NULL DEFAULT 'visible',
+  confidence     REAL,
+  scores_json    TEXT,
+  model_id       TEXT,
+  prompt_hash    TEXT,
+  attempts       INTEGER NOT NULL DEFAULT 0,
+  lease_until    INTEGER,
+  assigned_to    TEXT,
+  due_at         INTEGER,
+  appeal_reason  TEXT,
+  appealed_at    INTEGER,
+  resolution     TEXT,
+  resolved_by    TEXT,
+  resolved_at    INTEGER,
+  version        INTEGER NOT NULL DEFAULT 1,
+  created_at     INTEGER NOT NULL,
+  updated_at     INTEGER NOT NULL,
+  UNIQUE (target_kind, target_id, text_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_moderation_queue_state_due
+  ON moderation_queue (state, due_at);
+CREATE INDEX IF NOT EXISTS idx_moderation_queue_target
+  ON moderation_queue (target_kind, target_id, created_at DESC);
+
+-- phase-147: generated quest arcs. Steps live in steps_json and every step
+-- transition is a version-guarded rewrite of the row, so a claim and a
+-- supersede cannot both win.
+CREATE TABLE IF NOT EXISTS quest_arcs (
+  id                    TEXT PRIMARY KEY,
+  wallet                TEXT NOT NULL,
+  status                TEXT NOT NULL,
+  version               INTEGER NOT NULL DEFAULT 1,
+  lang                  TEXT NOT NULL,
+  title                 TEXT NOT NULL,
+  steps_json            TEXT NOT NULL,
+  total_reward_stroops  TEXT NOT NULL,
+  diagnosis_json        TEXT NOT NULL,
+  model_id              TEXT,
+  text_source           TEXT NOT NULL,
+  created_at            INTEGER NOT NULL,
+  updated_at            INTEGER NOT NULL,
+  expires_at            INTEGER NOT NULL,
+  superseded_by         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_quest_arcs_wallet_status
+  ON quest_arcs (wallet, status, created_at DESC);
+CREATE TABLE IF NOT EXISTS sybil_decisions (
+  decision_id TEXT PRIMARY KEY,
+  wallet_hash TEXT NOT NULL,
+  surface TEXT NOT NULL CHECK(surface IN ('reward_credit', 'governance_vote')),
+  score INTEGER NOT NULL,
+  min_threshold INTEGER NOT NULL,
+  band TEXT NOT NULL CHECK(band IN ('trusted', 'caution', 'suspect')),
+  allowed INTEGER NOT NULL CHECK(allowed IN (0, 1)),
+  reason_code TEXT NOT NULL,
+  signals_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sybil_decisions_wallet_hash_time
+  ON sybil_decisions (wallet_hash, created_at DESC);
+CREATE TABLE IF NOT EXISTS pre_credit_gate_decisions (
+  decision_id TEXT PRIMARY KEY,
+  wallet_hash TEXT NOT NULL,
+  ip_hash TEXT,
+  allowed INTEGER NOT NULL CHECK(allowed IN (0, 1)),
+  blocking_gate TEXT NOT NULL CHECK(blocking_gate IN ('none', 'deny_list', 'turnstile', 'sybil', 'compliance')),
+  reason_code TEXT NOT NULL,
+  http_status INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pre_credit_gate_wallet_time
+  ON pre_credit_gate_decisions (wallet_hash, created_at DESC);
+CREATE TABLE IF NOT EXISTS profile_2fa_challenges (
+  wallet_hash TEXT PRIMARY KEY,
+  session_hash TEXT NOT NULL,
+  payload_hash TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  salt TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS profile_2fa_lockouts (
+  wallet_hash TEXT PRIMARY KEY,
+  failed_attempts INTEGER NOT NULL DEFAULT 0,
+  locked_until INTEGER NOT NULL DEFAULT 0,
+  recovery_hash TEXT,
+  recovery_salt TEXT,
+  recovery_expires_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS profile_2fa_audit (
+  id TEXT PRIMARY KEY,
+  wallet_hash TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  reason_code TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_profile_2fa_audit_wallet_time
+  ON profile_2fa_audit (wallet_hash, created_at DESC);
+CREATE TABLE IF NOT EXISTS artist_aliases (
+  wallet TEXT PRIMARY KEY,
+  alias TEXT NOT NULL,
+  alias_normalized TEXT NOT NULL UNIQUE,
+  version INTEGER NOT NULL DEFAULT 1,
+  attested INTEGER NOT NULL DEFAULT 0,
+  signature TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS artist_alias_audit (
+  id TEXT PRIMARY KEY,
+  wallet TEXT NOT NULL,
+  action TEXT NOT NULL,
+  alias TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  nonce TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_artist_alias_audit_wallet_time
+  ON artist_alias_audit (wallet, created_at DESC);
+CREATE TABLE IF NOT EXISTS wash_decisions (
+  id TEXT PRIMARY KEY,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  actor_wallet TEXT NOT NULL,
+  target_wallet TEXT,
+  decision TEXT NOT NULL,
+  reason TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wash_decisions_entity ON wash_decisions(entity_type, entity_id);
+CREATE INDEX IF NOT EXISTS idx_wash_decisions_actor ON wash_decisions(actor_wallet, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS leaderboard_integrity_decisions (
+  id TEXT PRIMARY KEY,
+  wallet TEXT NOT NULL,
+  score REAL NOT NULL,
+  signals TEXT NOT NULL,
+  excluded INTEGER NOT NULL DEFAULT 0,
+  reason_code TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_leaderboard_integrity_wallet ON leaderboard_integrity_decisions(wallet);
+
+CREATE TABLE IF NOT EXISTS cost_budget_windows (
+  id TEXT PRIMARY KEY,
+  surface TEXT NOT NULL,
+  window_start INTEGER NOT NULL,
+  spent_units REAL NOT NULL,
+  alert_level TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cost_budget_surface ON cost_budget_windows(surface, window_start);
+
+CREATE TABLE IF NOT EXISTS anomaly_detections (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  message TEXT NOT NULL,
+  value REAL,
+  z REAL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_anomaly_detections_metric ON anomaly_detections(metric, created_at DESC);
+
+-- phase-204: append-only legal holds keyed by hashed subject. Expiry is
+-- explicit and required; rows can never be updated or deleted, so hold metadata
+-- survives every erasure and retention workflow.
+CREATE TABLE IF NOT EXISTS legal_holds (
+  id            TEXT PRIMARY KEY,
+  subject_kind  TEXT NOT NULL,
+  subject_hash  TEXT NOT NULL,
+  reason_code   TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  expires_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_legal_holds_subject ON legal_holds (subject_kind, subject_hash, expires_at);
+CREATE TRIGGER IF NOT EXISTS legal_holds_no_update BEFORE UPDATE ON legal_holds
+BEGIN SELECT RAISE(ABORT, 'legal_holds is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS legal_holds_no_delete BEFORE DELETE ON legal_holds
+BEGIN SELECT RAISE(ABORT, 'legal_holds is append-only'); END;
+CREATE TABLE IF NOT EXISTS legal_hold_audit (
+  id            TEXT PRIMARY KEY,
+  at            INTEGER NOT NULL,
+  decision      TEXT NOT NULL,
+  subject_kind  TEXT NOT NULL,
+  subject_hash  TEXT NOT NULL,
+  reason_code   TEXT NOT NULL,
+  hold_id       TEXT
+);
+CREATE TRIGGER IF NOT EXISTS legal_hold_audit_no_update BEFORE UPDATE ON legal_hold_audit
+BEGIN SELECT RAISE(ABORT, 'legal_hold_audit is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS legal_hold_audit_no_delete BEFORE DELETE ON legal_hold_audit
+BEGIN SELECT RAISE(ABORT, 'legal_hold_audit is append-only'); END;
+
+-- phase-206: single-use export grants and the audit trail of every export.
+CREATE TABLE IF NOT EXISTS audit_export_grants (
+  jti          TEXT PRIMARY KEY,
+  expires_at   INTEGER NOT NULL,
+  consumed_at  INTEGER
+);
+CREATE TABLE IF NOT EXISTS audit_export_log (
+  id        TEXT PRIMARY KEY,
+  at        INTEGER NOT NULL,
+  jti       TEXT NOT NULL,
+  outcome   TEXT NOT NULL,
+  rows      INTEGER NOT NULL DEFAULT 0,
+  withheld  INTEGER NOT NULL DEFAULT 0
+);
+
+-- phase-201: cross-world lore consistency findings. The id is a deterministic
+-- hash of the contradiction, so re-running the audit cannot duplicate a row;
+-- every curator decision is a version-guarded rewrite.
+CREATE TABLE IF NOT EXISTS lore_consistency_findings (
+  id              TEXT PRIMARY KEY,
+  entity          TEXT NOT NULL,
+  attribute       TEXT NOT NULL,
+  value_a         TEXT NOT NULL,
+  value_b         TEXT NOT NULL,
+  token_id_a      INTEGER NOT NULL,
+  token_id_b      INTEGER NOT NULL,
+  collection_a    INTEGER NOT NULL,
+  collection_b    INTEGER NOT NULL,
+  evidence_a      TEXT NOT NULL,
+  evidence_b      TEXT NOT NULL,
+  explanation_en  TEXT NOT NULL,
+  explanation_es  TEXT NOT NULL,
+  copy_source     TEXT NOT NULL,
+  state           TEXT NOT NULL DEFAULT 'open',
+  dismiss_reason  TEXT,
+  resolved_by     TEXT,
+  version         INTEGER NOT NULL DEFAULT 1,
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lore_consistency_state ON lore_consistency_findings (state, created_at DESC);
 `;
 
 // Issue #89 (phase-140): `listings` predates the creator/royalty concept, so
@@ -195,8 +573,23 @@ CREATE INDEX IF NOT EXISTS idx_royalty_payouts_listing
 // change. Both are nullable; a listing without them is simply not eligible
 // for royalty enforcement (phase-140 off, or no creator on file).
 const LISTING_COLUMNS: Array<{ name: string; ddl: string }> = [
+  { name: "contract_id", ddl: "contract_id TEXT" },
   { name: "creator_wallet", ddl: "creator_wallet TEXT" },
   { name: "royalty_bps", ddl: "royalty_bps INTEGER" },
+  // Spike 673 (phase-editions): per-collection edition numbering. Nullable; NULL = uneditioned legacy row.
+  { name: "edition_number", ddl: "edition_number INTEGER" },
+  { name: "edition_size", ddl: "edition_size INTEGER" },
+  { name: "is_artist_proof", ddl: "is_artist_proof INTEGER NOT NULL DEFAULT 0" },
+  { name: "supply_mode", ddl: "supply_mode TEXT" },
+  // Spike 672 (phase-timed-drops): server-authoritative drop window. NULL = no window (always live).
+  { name: "drop_start_at", ddl: "drop_start_at INTEGER" },
+  { name: "drop_end_at", ddl: "drop_end_at INTEGER" },
+  // Spike 675 (phase-dutch-auction): descending-price primary mint. NULLs = fixed-price legacy row.
+  { name: "dutch_start_price", ddl: "dutch_start_price REAL" },
+  { name: "dutch_floor_price", ddl: "dutch_floor_price REAL" },
+  { name: "dutch_end_at", ddl: "dutch_end_at INTEGER" },
+  // Spike 674 (phase-collab-splits): N-way payee list as JSON (validated at write). NULL = single-creator.
+  { name: "split_payees_json", ddl: "split_payees_json TEXT" },
 ];
 
 function ensureListingColumns(conn: DatabaseSync): void {
@@ -217,6 +610,9 @@ function ensureListingColumns(conn: DatabaseSync): void {
 const OFFER_COLUMNS: Array<{ name: string; ddl: string }> = [
   { name: "wash_flagged", ddl: "wash_flagged INTEGER NOT NULL DEFAULT 0" },
   { name: "wash_reason", ddl: "wash_reason TEXT" },
+  // phase-143: when the seller accepted/rejected. Comps decay from the sale,
+  // not from when the bid was first placed (up to 48h earlier).
+  { name: "decided_at", ddl: "decided_at INTEGER" },
 ];
 
 function ensureOfferColumns(conn: DatabaseSync): void {
@@ -244,40 +640,52 @@ export function getDb(): DatabaseSync {
   mkdirSync(path.dirname(dbPath), { recursive: true });
 
   db = new DatabaseSync(dbPath);
-  db.exec("PRAGMA journal_mode = WAL;");
-  db.exec("PRAGMA foreign_keys = ON;");
-  db.exec(SCHEMA);
-  ensureListingColumns(db);
-  ensureOfferColumns(db);
-  // Idempotent migration for databases created before signature_verified existed.
+  let migrationStarted = false;
   try {
-    db.exec(
-      "ALTER TABLE signals ADD COLUMN signature_verified INTEGER NOT NULL DEFAULT 0;",
-    );
-  } catch {
-    // Column already present — no-op.
+    db.exec("PRAGMA busy_timeout = 5000;");
+    db.exec("PRAGMA journal_mode = WAL;");
+    db.exec("PRAGMA foreign_keys = ON;");
+    db.exec("BEGIN IMMEDIATE;");
+    migrationStarted = true;
+    db.exec(SCHEMA);
+    db.exec("DROP INDEX IF EXISTS idx_buyback_burn_epoch;");
+    ensureListingColumns(db);
+    ensureOfferColumns(db);
+    // Idempotent migration for databases created before signature_verified existed.
+    try {
+      db.exec(
+        "ALTER TABLE signals ADD COLUMN signature_verified INTEGER NOT NULL DEFAULT 0;",
+      );
+    } catch {
+      // Column already present — no-op.
+    }
+    try {
+      db.exec(
+        "ALTER TABLE signal_replies ADD COLUMN signature_verified INTEGER NOT NULL DEFAULT 0;",
+      );
+    } catch {
+      // Column already present — no-op.
+    }
+    try {
+      db.exec(
+        "ALTER TABLE signals ADD COLUMN version INTEGER NOT NULL DEFAULT 1;",
+      );
+    } catch {
+      // Column already present — no-op.
+    }
+    // The version column originally defaulted to 0, but every consumer of it
+    // (ETag, If-Match, parent_version) treats 0 as invalid, so a signal that had
+    // never been edited or upvoted could not be replied to. Normalize the
+    // sentinel to the same 1-based origin new rows get.
+    db.exec("UPDATE signals SET version = 1 WHERE version <= 0;");
+    db.exec("COMMIT;");
+    return db;
+  } catch (error) {
+    if (migrationStarted) db.exec("ROLLBACK;");
+    db.close();
+    db = null;
+    throw error;
   }
-  try {
-    db.exec(
-      "ALTER TABLE signal_replies ADD COLUMN signature_verified INTEGER NOT NULL DEFAULT 0;",
-    );
-  } catch {
-    // Column already present — no-op.
-  }
-  try {
-    db.exec(
-      "ALTER TABLE signals ADD COLUMN version INTEGER NOT NULL DEFAULT 1;",
-    );
-  } catch {
-    // Column already present — no-op.
-  }
-  // The version column originally defaulted to 0, but every consumer of it
-  // (ETag, If-Match, parent_version) treats 0 as invalid, so a signal that had
-  // never been edited or upvoted could not be replied to. Normalize the
-  // sentinel to the same 1-based origin new rows get.
-  db.exec("UPDATE signals SET version = 1 WHERE version <= 0;");
-
-  return db;
 }
 
 /** Test-only: drop the cached connection so a fresh one is opened next call. */

@@ -1,8 +1,9 @@
-﻿// @ts-nocheck
 import { nanoid } from "nanoid";
 import { isFeatureEnabled } from "@/lib/feature-flags";
 import { getDb } from "@/lib/sqlite-db";
+import { applySyncCas, getPrimaryCasGate, shadowCasWrite } from "@/lib/async-cas";
 import { recordSignalVersionConflict } from "@/lib/signal-version-metrics";
+import { getLatestForTarget, hiddenTargetFilterSql, isModerationTriageEnabled } from "@/lib/moderation-triage";
 
 export type MediaAttachment = {
   ipfs_cid: string;
@@ -65,9 +66,11 @@ export type SignalReply = {
   media?: MediaAttachment[];
 };
 
-// Issue #36: signals & signal_replies are now backed by SQLite (indexed on
-// channel+created_at, status, author_wallet, and signal_id) instead of
-// parsing the full signals.json / signal-replies.json array on every call.
+// SQLite is the only store for signals, replies, edit history, reactions and
+// polls (indexed on channel+created_at, status, author_wallet, and signal_id).
+// There is no JSON-file path. Every read-modify-write is guarded by the row
+// `version` column, or by a BEGIN IMMEDIATE transaction where several rows
+// must change together.
 
 /**
  * Thrown when a caller's expected_version is behind the stored version. Every
@@ -208,10 +211,15 @@ export async function getSignals(
     "status != 'cancelled'",
     "(scheduled_for IS NULL OR scheduled_for <= ?)",
   ];
-  const params: unknown[] = [now];
+  const params: Array<string | number> = [now];
 
   if (isModerationEnabled()) {
     conditions.push("taken_down = 0");
+  }
+  // phase-146: an AI hold hides the signal from every listing until a human
+  // resolves it. The row itself is untouched, so rollback restores the list.
+  if (isModerationTriageEnabled()) {
+    conditions.push(hiddenTargetFilterSql("signal", "signals.id"));
   }
   if (channel && channel !== "all") {
     conditions.push("channel = ?");
@@ -325,28 +333,53 @@ export async function cancelScheduledSignal(
   return rowToSignal({ ...row, status: "cancelled" });
 }
 
+/**
+ * Cast (or move) a wallet's poll vote, guarded by the `version` column.
+ *
+ * `poll_json` is a JSON blob, so voting is a read-modify-write. Without a
+ * guard, two instances that read the same row would each write back their own
+ * copy and one vote would vanish. Same pattern as `upvoteSignal`: the UPDATE
+ * is `WHERE id = ? AND version = ?`, and a lost race re-reads and recomputes.
+ */
 export async function voteOnPoll(
   signalId: string,
   optionId: string,
   wallet: string,
 ): Promise<Signal> {
-  const row = getSignalRow(signalId);
-  if (!row || row.type !== "poll" || !row.poll_json)
-    throw new Error("Poll not found");
-  const poll = JSON.parse(row.poll_json) as SignalPoll;
-  if (poll.closes_at && poll.closes_at <= Date.now())
-    throw new Error("Poll is closed");
-  const selected = poll.options.find((option) => option.id === optionId);
-  if (!selected) throw new Error("Poll option not found");
-  for (const option of poll.options) {
-    option.voters = option.voters.filter((voter) => voter !== wallet);
-  }
-  selected.voters.push(wallet);
+  for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
+    const row = getSignalRow(signalId);
+    if (!row || row.type !== "poll" || !row.poll_json)
+      throw new Error("Poll not found");
+    const poll = JSON.parse(row.poll_json) as SignalPoll;
+    if (poll.closes_at && poll.closes_at <= Date.now())
+      throw new Error("Poll is closed");
+    const selected = poll.options.find((option) => option.id === optionId);
+    if (!selected) throw new Error("Poll option not found");
+    for (const option of poll.options) {
+      option.voters = option.voters.filter((voter) => voter !== wallet);
+    }
+    selected.voters.push(wallet);
 
-  getDb()
-    .prepare("UPDATE signals SET poll_json = ? WHERE id = ?")
-    .run(JSON.stringify(poll), signalId);
-  return rowToSignal({ ...row, poll_json: JSON.stringify(poll) });
+    const pollJson = JSON.stringify(poll);
+    const nextVersion = row.version + 1;
+    const update = {
+      table: "signals",
+      sql: `UPDATE signals
+              SET poll_json = ?, version = ?
+            WHERE id = ? AND version = ?`,
+      params: [pollJson, nextVersion, signalId, row.version],
+    };
+    const applied = applySyncCas(getPrimaryCasGate(), update);
+    if (applied) {
+      shadowCasWrite(update);
+      return rowToSignal({ ...row, poll_json: pollJson, version: nextVersion });
+    }
+    // Lost the CAS: a peer committed between our read and our write.
+    recordSignalVersionConflict("vote", { retried: true });
+  }
+
+  const current = getSignalRow(signalId);
+  throw new VersionConflictError(current ? current.version : 0);
 }
 
 /**
@@ -375,13 +408,6 @@ export async function upvoteSignal(
   wallet: string,
   expectedVersion?: number,
 ): Promise<Signal> {
-  const db = getDb();
-  const update = db.prepare(
-    `UPDATE signals
-        SET upvotes_json = ?, upvote_count = ?, version = ?
-      WHERE id = ? AND version = ?`,
-  );
-
   for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
     const row = getSignalRow(id);
     if (!row) throw new Error("Signal not found");
@@ -400,14 +426,16 @@ export async function upvoteSignal(
     const upvotesJson = JSON.stringify(upvotes);
     const nextVersion = row.version + 1;
 
-    const result = update.run(
-      upvotesJson,
-      upvotes.length,
-      nextVersion,
-      id,
-      row.version,
-    );
-    if (result.changes === 1) {
+    const update = {
+      table: "signals",
+      sql: `UPDATE signals
+              SET upvotes_json = ?, upvote_count = ?, version = ?
+            WHERE id = ? AND version = ?`,
+      params: [upvotesJson, upvotes.length, nextVersion, id, row.version],
+    };
+    const applied = applySyncCas(getPrimaryCasGate(), update);
+    if (applied) {
+      shadowCasWrite(update);
       return rowToSignal({ ...row, upvotes_json: upvotesJson, version: nextVersion });
     }
     // Lost the CAS: a peer committed between our read and our write, so the
@@ -422,12 +450,40 @@ export async function upvoteSignal(
 }
 
 export async function getReplies(signal_id: string): Promise<SignalReply[]> {
+  const hidden = isModerationTriageEnabled()
+    ? ` AND ${hiddenTargetFilterSql("reply", "signal_replies.id")}`
+    : "";
   const rows = getDb()
     .prepare(
-      "SELECT * FROM signal_replies WHERE signal_id = ? ORDER BY created_at ASC",
+      `SELECT * FROM signal_replies WHERE signal_id = ?${hidden} ORDER BY created_at ASC`,
     )
     .all(signal_id) as ReplyRow[];
   return rows.map(rowToReply);
+}
+
+export type SignalModerationHold = { queue_id: string; appealable: boolean };
+
+/**
+ * phase-146: the display view of a signal. A held signal keeps its id, author
+ * and version (so its author can find it and appeal) but loses every field that
+ * carries the held content. Use this wherever a signal is rendered; editing
+ * paths keep reading the raw row.
+ */
+export function withModerationView(
+  signal: Signal,
+): Signal & { moderation_hold?: SignalModerationHold } {
+  if (!isModerationTriageEnabled()) return signal;
+  const latest = getLatestForTarget("signal", signal.id);
+  if (!latest || latest.visibility !== "hidden") return signal;
+  return {
+    ...signal,
+    title: "",
+    body: "",
+    nft_image: undefined,
+    media: undefined,
+    poll: undefined,
+    moderation_hold: { queue_id: latest.id, appealable: latest.appealed_at === null },
+  };
 }
 
 /**
@@ -530,7 +586,7 @@ export async function getSignalChannelStats(
   return channels;
 }
 
-// â”€â”€â”€ phase-113: narrative content moderation with takedown flow â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── phase-113: narrative content moderation with takedown flow ────────────
 // Isolated, flag-gated. Abusive lore/signals previously had no removal path.
 // When enabled, taken-down signals are excluded from getSignals() listings.
 // When flag off, takedown/restore are no-ops on the read path (zero regression).
@@ -554,6 +610,8 @@ export async function takedownSignal(
 ): Promise<Signal> {
   const row = getSignalRow(id);
   if (!row) throw new Error("Signal not found");
+  const { assertNoLegalHold } = await import("@/lib/legal-hold");
+  await assertNoLegalHold("signal", id, "takedown", row.author_wallet);
   const taken_down_at = Date.now();
   getDb()
     .prepare(
@@ -572,6 +630,8 @@ export async function takedownSignal(
 export async function restoreSignal(id: string): Promise<Signal> {
   const row = getSignalRow(id);
   if (!row) throw new Error("Signal not found");
+  const { assertNoLegalHold } = await import("@/lib/legal-hold");
+  await assertNoLegalHold("signal", id, "restore", row.author_wallet);
   getDb()
     .prepare(
       "UPDATE signals SET taken_down = 0, takedown_reason = NULL, taken_down_at = NULL WHERE id = ?",
@@ -585,7 +645,7 @@ export async function restoreSignal(id: string): Promise<Signal> {
   });
 }
 
-// â”€â”€â”€ phase-116: narrative contributor attribution & credit ledger â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── phase-116: narrative contributor attribution & credit ledger ───────────
 // Isolated, flag-gated. Co-authors now receive on-chain credit via a
 // side-car ledger. When flag off, helpers return empty / no-op (zero regression).
 // Rollback: unset NEXT_PUBLIC_FEATURE_PHASE_116 / FEATURE_PHASE_116.
@@ -614,7 +674,7 @@ export type {
   AddContributorRequest,
 } from "@/lib/contributor-ledger";
 
-// â”€â”€â”€ phase-156 (Module #56): faucet / participation deny-list with governance veto â”€â”€â”€
+// ─── phase-156 (Module #56): faucet / participation deny-list with governance veto ───
 // Isolated, flag-gated. Abusive wallets previously could not be cleanly excluded.
 // When enabled, the replies route rejects posts from denied wallets. When flag
 // off, isWalletDenied() returns false (zero regression).
@@ -716,7 +776,7 @@ export async function recordReplyAttribution(
   }
 }
 
-// â”€â”€ Issue #104: IPFS Media Attachments (phase-86) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Issue #104: IPFS Media Attachments (phase-86) ─────────────────────────────
 
 export function isPhase86Enabled(): boolean {
   const v = (
@@ -786,7 +846,7 @@ export async function generateThumbnail(
   };
 }
 
-// â”€â”€ Issue #64 (phase-136): per-CID IPFS gateway resolution cache â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Issue #64 (phase-136): per-CID IPFS gateway resolution cache ──────────────
 //
 // Isolated, flag-gated. Every metadata read re-resolved a CID against the
 // gateway list from scratch, so repeated reads of the same attachment paid the
@@ -797,7 +857,7 @@ export async function generateThumbnail(
 // gateway is dropped on the next recorded failure.
 //
 // Feature flag: phase-136 (NEXT_PUBLIC_FEATURE_PHASE_136 / FEATURE_PHASE_136)
-// Rollback: unset the flag â†’ resolveCidGateway() falls back to a deterministic
+// Rollback: unset the flag → resolveCidGateway() falls back to a deterministic
 //           first-gateway pick with no caching. No persistent state to revert.
 
 export function isPhase136Enabled(): boolean {
@@ -889,8 +949,8 @@ function normalizeCidPath(cid: string): string {
 }
 
 /**
- * Pulls the `<cid>/<path?>` portion out of an `ipfs://â€¦` URI or a
- * `https://gateway/ipfs/â€¦` URL. Returns null for a non-IPFS value so callers can
+ * Pulls the `<cid>/<path?>` portion out of an `ipfs://…` URI or a
+ * `https://gateway/ipfs/…` URL. Returns null for a non-IPFS value so callers can
  * skip resolution and keep the stored URL untouched.
  */
 export function extractIpfsCidPath(value: string | undefined | null): string | null {
@@ -902,7 +962,7 @@ export function extractIpfsCidPath(value: string | undefined | null): string | n
   return null;
 }
 
-/** 0â€“100 health score: 70% success ratio, 30% latency (0msâ†’100, â‰¥5sâ†’0). */
+/** 0–100 health score: 70% success ratio, 30% latency (0ms→100, ≥5s→0). */
 export function scoreGateway(gateway: string): number {
   const h = gatewayHealth.get(normalizeGatewayBase(gateway));
   if (!h || h.ok + h.fail === 0) return 50;
@@ -1053,16 +1113,16 @@ export function __resetCidGatewayCacheForTests(): void {
   gatewayHealth.clear();
 }
 
-// â”€â”€ Issue #100 (phase-82): signal edit history with version diffing â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Issue #100 (phase-82): signal edit history with version diffing ────────
 //
-// Edits to a signal's title/body were destructive â€” the prior text was
+// Edits to a signal's title/body were destructive — the prior text was
 // simply overwritten with no audit trail. This module snapshots the
 // pre-edit title/body into `signal_versions` before every edit, so history
 // is a plain read (no reconstruction), and computes a word-level diff
 // on demand between any two snapshots (or a snapshot and the live signal).
 //
 // Feature flag: phase-82 (NEXT_PUBLIC_FEATURE_PHASE_82 / FEATURE_PHASE_82)
-// Rollback: unset the flag â†’ `editSignal`/the history route throw/404;
+// Rollback: unset the flag → `editSignal`/the history route throw/404;
 //           signals remain editable only through whatever pre-82 path
 //           existed (none, today). Existing `signal_versions` rows are
 //           historical record and are simply no longer appended to.
@@ -1123,7 +1183,7 @@ export type DiffOp = { type: "equal" | "add" | "remove"; value: string };
  * Word-level LCS diff between two strings. Splits on runs of whitespace
  * (kept as tokens so the reconstructed text is exact), then walks the
  * standard dynamic-programming LCS table and merges adjacent same-type ops.
- * O(n*m) in token count â€” signal title/body are bounded (see createSignal
+ * O(n*m) in token count — signal title/body are bounded (see createSignal
  * validation), so this stays well within an interactive request budget.
  */
 export function diffWords(oldText: string, newText: string): DiffOp[] {
@@ -1279,7 +1339,7 @@ export async function getSignalEditHistory(
   return { signal, versions, diffs };
 }
 
-// â”€â”€ Issue #101 (phase-83): emoji-reaction aggregation with rate limits â”€â”€â”€â”€â”€
+// ── Issue #101 (phase-83): emoji-reaction aggregation with rate limits ─────
 //
 // Signals only had a binary upvote. This module adds a small curated set of
 // emoji reactions, toggle-able per (signal, wallet, emoji), with per-wallet
@@ -1290,7 +1350,7 @@ export async function getSignalEditHistory(
 // anonymous read.
 //
 // Feature flag: phase-83 (NEXT_PUBLIC_FEATURE_PHASE_83 / FEATURE_PHASE_83)
-// Rollback: unset the flag â†’ the reactions route 404s and
+// Rollback: unset the flag → the reactions route 404s and
 //           `toggleSignalReaction` throws; existing `signal_reactions` rows
 //           remain on disk (no migration to undo) but stop being written to.
 
@@ -1401,4 +1461,29 @@ export async function toggleSignalReaction(
   const summary = await getSignalReactionSummary(signal_id, wallet);
   return { toggled, summary };
 }
+
+/**
+ * phase-167 / Spike 634: Export authored signals, replies, and reactions for GDPR Article 20 data portability.
+ */
+export async function exportSignalsForWallet(wallet: string): Promise<{
+  signals: Array<Record<string, unknown>>;
+  replies: Array<Record<string, unknown>>;
+  reactions: Array<Record<string, unknown>>;
+}> {
+  const db = getDb();
+  const signals = db
+    .prepare("SELECT id, channel, title, body, status, created_at, updated_at FROM signals WHERE author_wallet = ?")
+    .all(wallet) as Array<Record<string, unknown>>;
+
+  const replies = db
+    .prepare("SELECT id, signal_id, body, created_at FROM signal_replies WHERE author_wallet = ?")
+    .all(wallet) as Array<Record<string, unknown>>;
+
+  const reactions = db
+    .prepare("SELECT signal_id, emoji, created_at FROM signal_reactions WHERE wallet = ?")
+    .all(wallet) as Array<Record<string, unknown>>;
+
+  return { signals, replies, reactions };
+}
+
 

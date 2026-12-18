@@ -1,11 +1,4 @@
-export const chamberChromeNav =
-  "tactical-interactive-glitch rounded-sm border border-zinc-700 bg-zinc-950/80 px-2.5 py-1.5 text-[10px] uppercase tracking-[0.2em] text-zinc-300 transition-colors hover:border-cyan-500/50 hover:text-cyan-200"
-
-export const chamberChromeNavHere =
-  "rounded-sm border border-cyan-500/50 bg-cyan-950/30 px-2.5 py-1.5 text-[10px] uppercase tracking-[0.2em] text-cyan-200"
-
-export const chamberChromePrimaryBtn =
-  "w-full border border-cyan-400/60 bg-cyan-950/40 text-cyan-100 transition-colors hover:bg-cyan-900/50 disabled:cursor-not-allowed disabled:opacity-40"
-
-export const chamberChromeRefreshBtn =
-  "tactical-interactive-glitch rounded-sm border border-zinc-700 bg-zinc-950/80 px-2.5 py-1.5 text-[10px] uppercase tracking-[0.2em] text-zinc-300 transition-colors hover:border-violet-500/50 hover:text-violet-200"
+export const chamberChromeNav = "inline-flex min-h-11 items-center rounded border border-zinc-700 px-3 py-2 text-xs text-zinc-300 hover:border-violet-500 focus-visible:outline-2"
+export const chamberChromeNavHere = `${chamberChromeNav} border-violet-500 text-violet-200`
+export const chamberChromePrimaryBtn = "inline-flex min-h-11 items-center justify-center rounded border border-cyan-600 px-4 py-3 text-sm text-cyan-100 disabled:opacity-50"
+export const chamberChromeRefreshBtn = `${chamberChromeNav} disabled:opacity-50`
