@@ -7,7 +7,13 @@ import {
   claimPredictionPayout,
   listPredictionMarkets,
   getPositionsForWallet,
+  challengePredictionResolution,
+  castPredictionResolutionVote,
+  finalizePredictionResolution,
+  isPredictionDisputeEnabled,
+  getPredictionResolutionLog,
 } from "@/lib/prediction-markets";
+import { resolveSessionWallet } from "@/lib/sep10-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,7 +43,10 @@ export async function GET(request: NextRequest) {
   const markets = listPredictionMarkets(status);
   const positions = wallet ? getPositionsForWallet(wallet) : [];
 
-  return NextResponse.json({ enabled: true, markets, positions }, { status: 200, headers: CORS });
+  const marketId = searchParams.get("market_id")?.trim();
+  const resolutionLog = marketId && isPredictionDisputeEnabled() ? getPredictionResolutionLog(marketId) : undefined;
+
+  return NextResponse.json({ enabled: true, markets, positions, resolutionLog }, { status: 200, headers: CORS });
 }
 
 export async function POST(request: NextRequest) {
@@ -64,7 +73,11 @@ export async function POST(request: NextRequest) {
     const closesAt = typeof body.closesAt === "number" ? body.closesAt : Date.now() + 7 * 24 * 60 * 60 * 1000;
     const collectionId = typeof body.collectionId === "number" ? body.collectionId : null;
 
-    const market = createPredictionMarket(question, category, closesAt, collectionId);
+    const creatorWallet = await resolveSessionWallet(request);
+    if (isPredictionDisputeEnabled() && !creatorWallet) {
+      return NextResponse.json({ error: "Authenticated session required", code: "AUTH_REQUIRED" }, { status: 401, headers: CORS });
+    }
+    const market = createPredictionMarket(question, category, closesAt, collectionId, 10_000_000n, Date.now(), creatorWallet);
     return NextResponse.json({ ok: true, market }, { status: 200, headers: CORS });
   }
 
@@ -93,12 +106,49 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid marketId or outcome (must be YES or NO)" }, { status: 400, headers: CORS });
     }
 
-    const res = resolvePredictionMarket(marketId, outcome);
+    const disputeEnabled = isPredictionDisputeEnabled();
+    const wallet = disputeEnabled ? await resolveSessionWallet(request) : body.wallet?.trim();
+    if (disputeEnabled && !wallet) {
+      return NextResponse.json({ error: "Authenticated session required", code: "AUTH_REQUIRED" }, { status: 401, headers: CORS });
+    }
+    const expectedVersion = typeof body.expectedVersion === "number" ? body.expectedVersion : undefined;
+    const res = resolvePredictionMarket(marketId, outcome, wallet ?? undefined, expectedVersion);
     if (!res.ok) {
       return NextResponse.json({ error: res.error }, { status: 400, headers: CORS });
     }
 
-    return NextResponse.json({ ok: true, marketId, resolvedOutcome: outcome }, { status: 200, headers: CORS });
+    return NextResponse.json({ ok: true, marketId, ...(disputeEnabled ? { proposedOutcome: outcome } : { resolvedOutcome: outcome }) }, { status: 200, headers: CORS });
+  }
+
+  if (action === "challenge") {
+    const marketId = body.marketId?.trim();
+    const evidenceCid = body.evidenceCid?.trim();
+    const wallet = await resolveSessionWallet(request);
+    if (!marketId || !evidenceCid || !wallet || typeof body.expectedVersion !== "number") {
+      return NextResponse.json({ error: "Market, evidence CID, expectedVersion and authenticated session required" }, { status: 400, headers: CORS });
+    }
+    const result = challengePredictionResolution({ marketId, wallet, evidenceCid, expectedVersion: body.expectedVersion });
+    return NextResponse.json(result, { status: result.ok ? 200 : 409, headers: CORS });
+  }
+
+  if (action === "vote_resolution") {
+    const marketId = body.marketId?.trim();
+    const outcome = body.outcome?.trim().toUpperCase();
+    const wallet = await resolveSessionWallet(request);
+    if (!marketId || !wallet || (outcome !== "YES" && outcome !== "NO") || typeof body.expectedVersion !== "number") {
+      return NextResponse.json({ error: "Market, valid outcome, expectedVersion and authenticated session required" }, { status: 400, headers: CORS });
+    }
+    const result = castPredictionResolutionVote({ marketId, wallet, outcome, expectedVersion: body.expectedVersion });
+    return NextResponse.json(result, { status: result.ok ? 200 : 409, headers: CORS });
+  }
+
+  if (action === "finalize_resolution") {
+    const marketId = body.marketId?.trim();
+    if (!marketId || typeof body.expectedVersion !== "number") {
+      return NextResponse.json({ error: "Market and expectedVersion required" }, { status: 400, headers: CORS });
+    }
+    const result = finalizePredictionResolution({ marketId, expectedVersion: body.expectedVersion });
+    return NextResponse.json(result, { status: result.ok ? 200 : 409, headers: CORS });
   }
 
   if (action === "claim") {
@@ -116,5 +166,5 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true, payoutStroops: res.payoutStroops }, { status: 200, headers: CORS });
   }
 
-  return NextResponse.json({ error: "Unknown action. Expected 'create', 'buy', 'resolve', or 'claim'" }, { status: 400, headers: CORS });
+  return NextResponse.json({ error: "Unknown prediction action" }, { status: 400, headers: CORS });
 }
