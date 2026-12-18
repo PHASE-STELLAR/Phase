@@ -648,6 +648,7 @@ export function getDb(): DatabaseSync {
     db.exec("BEGIN IMMEDIATE;");
     migrationStarted = true;
     db.exec(SCHEMA);
+    db.exec("DROP INDEX IF EXISTS idx_buyback_burn_epoch;");
     ensureListingColumns(db);
     ensureOfferColumns(db);
     // Idempotent migration for databases created before signature_verified existed.

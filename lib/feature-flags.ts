@@ -293,6 +293,7 @@ export type PhaseFeatureFlag =
   | "phase-262"
   | "phase-263"
   | "phase-264"
+  | "phase-197"
   | "phase-286"
   | "phase-287"
   | "phase-288"
@@ -452,6 +453,7 @@ const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
   "phase-262": ["NEXT_PUBLIC_FEATURE_PHASE_262", "FEATURE_PHASE_262"],
   "phase-263": ["NEXT_PUBLIC_FEATURE_PHASE_263", "FEATURE_PHASE_263"],
   "phase-264": ["NEXT_PUBLIC_FEATURE_PHASE_264", "FEATURE_PHASE_264"],
+  "phase-197": ["NEXT_PUBLIC_FEATURE_PHASE_197", "FEATURE_PHASE_197"],
   "phase-286": ["NEXT_PUBLIC_FEATURE_PHASE_286", "FEATURE_PHASE_286"],
   "phase-287": ["NEXT_PUBLIC_FEATURE_PHASE_287", "FEATURE_PHASE_287"],
   "phase-288": ["NEXT_PUBLIC_FEATURE_PHASE_288", "FEATURE_PHASE_288"],
@@ -602,6 +604,7 @@ export const ALL_FEATURE_FLAGS: readonly PhaseFeatureFlag[] = [
   "phase-262",
   "phase-263",
   "phase-264",
+  "phase-197",
   "phase-286",
   "phase-287",
   "phase-288",

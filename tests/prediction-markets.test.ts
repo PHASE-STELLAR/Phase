@@ -6,6 +6,7 @@ import path from "node:path"
 const scratch = mkdtempSync(path.join(tmpdir(), "phase-pred-test-"))
 process.env.PHASE_DATA_DIR = scratch
 process.env.PHASE_DATA_ROOT = scratch
+process.env.PHASE_SERVER_DATA_DIR = scratch
 process.env.NEXT_PUBLIC_FEATURE_PHASE_149 = "1"
 process.env.FEATURE_PHASE_149 = "1"
 
@@ -16,6 +17,11 @@ import {
   claimPredictionPayout,
   listPredictionMarkets,
   getPositionsForWallet,
+  challengePredictionResolution,
+  castPredictionResolutionVote,
+  finalizePredictionResolution,
+  getPredictionResolutionLog,
+  verifyPredictionResolutionLog,
 } from "@/lib/prediction-markets"
 import { getSecurityCounter, resetSecurityCounters } from "@/lib/security-counters"
 
@@ -72,3 +78,36 @@ function testMarketLifecycle() {
 }
 
 testMarketLifecycle()
+
+function testDisputedResolutionStateMachine() {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_197 = "1"
+  process.env.FEATURE_PHASE_197 = "1"
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_176 = "1"
+  process.env.FEATURE_PHASE_176 = "1"
+  const now = 2_000_000_000_000
+  const market = createPredictionMarket("Dispute test", "drop_outcome", now - 1, null, 10_000_000n, now, ALICE)
+
+  assert.equal(resolvePredictionMarket(market.id, "YES", ALICE, 1, now).ok, true)
+  assert.equal(resolvePredictionMarket(market.id, "YES", ALICE, 1, now).ok, false)
+  const challenge = challengePredictionResolution({
+    marketId: market.id,
+    wallet: BOB,
+    evidenceCid: `bafy${"a".repeat(30)}`,
+    expectedVersion: 2,
+    nowMs: now + 1,
+  })
+  assert.equal(challenge.ok, true)
+  assert.equal(castPredictionResolutionVote({ marketId: market.id, wallet: ALICE, outcome: "NO", expectedVersion: 3, nowMs: now + 2 }).ok, true)
+  assert.equal(castPredictionResolutionVote({ marketId: market.id, wallet: ALICE, outcome: "YES", expectedVersion: 4, nowMs: now + 3 }).ok, false)
+  assert.equal(castPredictionResolutionVote({ marketId: market.id, wallet: BOB, outcome: "NO", expectedVersion: 4, nowMs: now + 4 }).ok, true)
+
+  const finalized = finalizePredictionResolution({ marketId: market.id, expectedVersion: 5, nowMs: now + 24 * 60 * 60 * 1000 + 2 })
+  assert.equal(finalized.ok, true)
+  assert.equal(finalized.outcome, "NO")
+  assert.equal(listPredictionMarkets("resolved").find((item) => item.id === market.id)?.resolvedOutcome, "NO")
+  const log = getPredictionResolutionLog(market.id)
+  assert.deepEqual(log.map((entry) => entry.action), ["proposed", "challenged", "voted", "voted", "resolved"])
+  assert.equal(verifyPredictionResolutionLog(market.id), true)
+}
+
+testDisputedResolutionStateMachine()

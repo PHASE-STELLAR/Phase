@@ -59,6 +59,10 @@ flowchart TB
   RPC --> TokenContract
 ```
 
+### Prediction resolution disputes (phase-197)
+
+When phase-197 is enabled, prediction market resolution uses the versioned state machine `open → proposed → challenged → resolved`. A creator proposes after the market closes; another verified SEP-10 wallet can challenge within 24 hours with an IPFS evidence CID. A challenge opens a 24-hour, one-wallet-one-vote poll. A strict majority finalizes the outcome; ties remain unresolved. Every transition uses an expected SQLite version, poll votes are unique per market and wallet, and a SHA-256 hash chain provides a replayable decision log. Transitions require phase-176 analytics warehouse readiness; warehouse failure aborts the transition. When phase-197 is off, the existing direct resolution path is unchanged.
+
 ---
 
 ## 3. Repository Structure

@@ -37,6 +37,21 @@ export const PREVIEW_VERIFY_RESULTS = [
 ] as const
 
 export const WASH_FLAG_REASONS = ["self_trade", "circular", "rapid_flip", "sybil_cluster", "wash_loop"] as const
+export const PREDICTION_RESOLUTION_REASONS = [
+  "unauthorized",
+  "version_conflict",
+  "challenge_closed",
+  "self_challenge",
+  "poll_closed",
+  "duplicate_vote",
+  "poll_open",
+  "poll_tied",
+  "warehouse_unavailable",
+  "proposed",
+  "challenged",
+  "voted",
+  "resolved",
+] as const
 
 /** phase-146 decision labels; every moderation counter maps from one of these. */
 export const MODERATION_DECISIONS = ["auto_allow", "human_review", "auto_hold"] as const
@@ -90,18 +105,6 @@ export const PRE_CREDIT_GATE_REASONS = [
   "provider_outage",
 ] as const
 
-/** phase-252 referral-quest enrollment outcomes (closed set). */
-export const REFERRAL_QUEST_REASONS = [
-  "invalid_code",
-  "sybil_rejected",
-  "version_conflict",
-  "self_referral",
-  "already_enrolled",
-  "code_already_used",
-  "referrer_cap_reached",
-  "enrolled",
-] as const
-
 /** Every reason code any counter may carry. */
 export const SECURITY_REASON_CODES = [
   ...PREVIEW_VERIFY_REASONS,
@@ -111,6 +114,7 @@ export const SECURITY_REASON_CODES = [
   ...CUSTODIAN_RELEASE_REASONS,
   ...SYBIL_DECISION_REASONS,
   ...PRE_CREDIT_GATE_REASONS,
+  ...PREDICTION_RESOLUTION_REASONS,
   ...REFERRAL_QUEST_REASONS,
 ] as const
 
@@ -233,6 +237,8 @@ export const SECURITY_COUNTER_REGISTRY = {
   prediction_market_resolved: { surface: "market", reasons: NO_REASONS },
   prediction_payout_claimed: { surface: "market", reasons: NO_REASONS },
   prediction_position_opened: { surface: "market", reasons: NO_REASONS },
+  prediction_resolution_transition: { surface: "market", reasons: ["proposed", "challenged", "voted", "resolved"] },
+  prediction_resolution_rejected: { surface: "market", reasons: ["unauthorized", "version_conflict", "challenge_closed", "self_challenge", "poll_closed", "duplicate_vote", "poll_open", "poll_tied", "warehouse_unavailable"] },
   pricing_citation_rejected: { surface: "market", reasons: NO_REASONS },
   pricing_insufficient_comps: { surface: "market", reasons: NO_REASONS },
   pricing_outcome_recorded: { surface: "market", reasons: NO_REASONS },

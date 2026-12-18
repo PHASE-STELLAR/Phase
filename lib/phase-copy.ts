@@ -2839,6 +2839,43 @@ export const phaseCopy: Record<
  */
 export const SUPPORTED_LANGS = ["en", "es"] as const satisfies readonly AppLang[]
 
+export const PREDICTION_RESOLUTION_COPY: Record<AppLang, {
+  open: string
+  proposed: string
+  challenged: string
+  resolved: string
+  challengeWindow: string
+  pollOpen: string
+  pollClosed: string
+  evidenceLabel: string
+}> = {
+  en: {
+    open: "Resolution is open",
+    proposed: "Creator proposed an outcome; challenge window is open",
+    challenged: "Resolution challenged; community poll is open",
+    resolved: "Resolution finalized",
+    challengeWindow: "Challenge window",
+    pollOpen: "Community resolution poll is open",
+    pollClosed: "Community resolution poll is closed",
+    evidenceLabel: "Challenge evidence",
+  },
+  es: {
+    open: "La resolución está abierta",
+    proposed: "El creador propuso un resultado; el período de disputa está abierto",
+    challenged: "Resolución disputada; la votación comunitaria está abierta",
+    resolved: "Resolución finalizada",
+    challengeWindow: "Período de disputa",
+    pollOpen: "La votación comunitaria de resolución está abierta",
+    pollClosed: "La votación comunitaria de resolución está cerrada",
+    evidenceLabel: "Evidencia de disputa",
+  },
+}
+
+export function pickPredictionResolutionCopy(lang: unknown) {
+  const safeLang = lang === "es" ? "es" : "en"
+  return PREDICTION_RESOLUTION_COPY[safeLang]
+}
+
 export function pickCopy(lang: unknown) {
   const safeLang: AppLang =
     typeof lang === "string" && (SUPPORTED_LANGS as readonly string[]).includes(lang)
