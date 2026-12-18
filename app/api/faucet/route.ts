@@ -57,7 +57,14 @@ import {
   isSybilResistanceEnabled,
 } from "@/lib/sybil-resistance"
 import { isWalletDenied } from "@/lib/faucet-deny-list"
-import { verifyTurnstileToken, turnstileSiteKeyConfigured } from "@/lib/faucet-turnstile"
+import {
+  verifyTurnstileToken,
+  turnstileSiteKeyConfigured,
+  verifyHashcashProof,
+  verifySignedHashcashChallenge,
+  hashcashReplayGuard,
+  type SignedHashcashChallenge,
+} from "@/lib/faucet-turnstile"
 import { evaluatePreCreditGate, isPreCreditGateEnabled } from "@/lib/faucet-pre-credit-gate"
 import {
   abortStepClaim,
@@ -569,9 +576,9 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  let body: { walletAddress?: string; userAddress?: string; reward?: string; referralCode?: string; turnstileToken?: string; hashcashProof?: string }
+  let body: { walletAddress?: string; userAddress?: string; reward?: string; referralCode?: string; turnstileToken?: string; hashcashProof?: string; hashcash?: { signed: SignedHashcashChallenge; proof: string } }
   try {
-    body = (await req.json()) as { walletAddress?: string; userAddress?: string; reward?: string; referralCode?: string; turnstileToken?: string; hashcashProof?: string }
+    body = (await req.json()) as { walletAddress?: string; userAddress?: string; reward?: string; referralCode?: string; turnstileToken?: string; hashcashProof?: string; hashcash?: { signed: SignedHashcashChallenge; proof: string } }
   } catch {
     return NextResponse.json({ error: "JSON inválido." }, { status: 400 })
   }
@@ -666,6 +673,37 @@ export async function POST(req: NextRequest) {
           { error: `Turnstile verification failed: ${msg}`, code: "TURNSTILE_ERROR" },
           { status: 500 },
         )
+      }
+    }
+
+    // Triple check #2b: hashcash proof-of-work (spike 563), behind FAUCET_HASHCASH_REQUIRED=1.
+    // The server sets the difficulty and signs the challenge, so a client cannot pick an easy one.
+    if (process.env.FAUCET_HASHCASH_REQUIRED === "1") {
+      const secret = process.env.FAUCET_HASHCASH_SECRET ?? ""
+      const difficulty = Number.parseInt(process.env.FAUCET_HASHCASH_DIFFICULTY ?? "20", 10)
+      const signed = body.hashcash?.signed
+      const proof = body.hashcash?.proof
+      if (!signed || !proof) {
+        return NextResponse.json(
+          { error: "Hashcash proof requerido.", code: "HASHCASH_REQUIRED" },
+          { status: 400 },
+        )
+      }
+      if (!secret) {
+        return NextResponse.json(
+          { error: "Hashcash not configured.", code: "HASHCASH_ERROR" },
+          { status: 500 },
+        )
+      }
+      const macOk = await verifySignedHashcashChallenge(signed, secret)
+      if (!macOk || signed.challenge.difficulty !== difficulty) {
+        return NextResponse.json({ error: "Hashcash challenge invalid.", code: "HASHCASH_INVALID" }, { status: 403 })
+      }
+      if (!(await verifyHashcashProof(proof, signed.challenge))) {
+        return NextResponse.json({ error: "Hashcash proof invalid.", code: "HASHCASH_INVALID" }, { status: 403 })
+      }
+      if (!hashcashReplayGuard.consume(signed.challenge.token)) {
+        return NextResponse.json({ error: "Hashcash proof already used.", code: "HASHCASH_REPLAYED" }, { status: 403 })
       }
     }
 
