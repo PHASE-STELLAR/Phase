@@ -98,6 +98,10 @@ import { incSecurityCounter } from "@/lib/security-counters"
  * - phase-210: batched owner reads wired into explore/market/collection surfaces, index pushdown and sidecar mget (issue #518 follow-up)
  * - phase-211: server-runtime logging routed through emitLog, waitUntil flush on freeze, closed counter export and leak test (issue #470 follow-up)
  * - phase-212: Postgres driver behind PHASE_DATABASE_URL, async-safe CAS re-plumbing, real-Postgres parity and pool-storm test (issue #468 follow-up)
+ * - phase-201: cross-world lore consistency auditor with curator review queue (issue #617)
+ * - phase-202: read-only MCP server with SEP-10 bearer sessions (issue #618)
+ * - phase-204: legal-hold preservation honored by erasure and retention (issue #620)
+ * - phase-206: redacted, grant-gated audit export (issue #622)
  * - phase-226: Horizon wallet-history timeline on the dashboard: settle/forge correlation, stale-on-error cache, isolated Horizon bulkhead partition, closed counters (issue #650)
  * - phase-228: per-PR Soroban contract deploy, preview CI job, branch-DB seeding and env collision guard (issue #655)
  * - phase-178: leaderboard integrity with anti-farm scoring, time decay and sybil discount (spike 616 / issue #479)
@@ -315,6 +319,10 @@ export type PhaseFeatureFlag =
   | "phase-210"
   | "phase-211"
   | "phase-212"
+  | "phase-201"
+  | "phase-202"
+  | "phase-204"
+  | "phase-206"
   | "phase-232"
   | "phase-233"
   | "phase-234"
@@ -472,6 +480,10 @@ const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
   "phase-210": ["NEXT_PUBLIC_FEATURE_PHASE_210", "FEATURE_PHASE_210"],
   "phase-211": ["NEXT_PUBLIC_FEATURE_PHASE_211", "FEATURE_PHASE_211"],
   "phase-212": ["NEXT_PUBLIC_FEATURE_PHASE_212", "FEATURE_PHASE_212"],
+  "phase-201": ["NEXT_PUBLIC_FEATURE_PHASE_201", "FEATURE_PHASE_201"],
+  "phase-202": ["NEXT_PUBLIC_FEATURE_PHASE_202", "FEATURE_PHASE_202"],
+  "phase-204": ["NEXT_PUBLIC_FEATURE_PHASE_204", "FEATURE_PHASE_204"],
+  "phase-206": ["NEXT_PUBLIC_FEATURE_PHASE_206", "FEATURE_PHASE_206"],
   "phase-232": ["NEXT_PUBLIC_FEATURE_PHASE_232", "FEATURE_PHASE_232"],
   "phase-233": ["NEXT_PUBLIC_FEATURE_PHASE_233", "FEATURE_PHASE_233"],
   "phase-234": ["NEXT_PUBLIC_FEATURE_PHASE_234", "FEATURE_PHASE_234"],
@@ -619,6 +631,10 @@ export const ALL_FEATURE_FLAGS: readonly PhaseFeatureFlag[] = [
   "phase-210",
   "phase-211",
   "phase-212",
+  "phase-201",
+  "phase-202",
+  "phase-204",
+  "phase-206",
   "phase-232",
   "phase-233",
   "phase-234",
@@ -774,6 +790,10 @@ export function getEnabledFeatureFlags(): PhaseFeatureFlag[] {
     "phase-210",
     "phase-211",
     "phase-212",
+    "phase-201",
+    "phase-202",
+    "phase-204",
+    "phase-206",
     "phase-227",
   ];
 

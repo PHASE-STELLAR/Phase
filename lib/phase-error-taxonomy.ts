@@ -156,9 +156,39 @@ export const TRANSPORT_ERROR_TAXONOMY: Record<number, PhaseErrorDescriptor> =
     ]),
   )
 
-/** Look up a code from either the contract or transport taxonomy. */
+// ─── phase-202: MCP surface codes (1100+, disjoint from contract and transport) ─
+
+export const MCP_ERROR_CODES = {
+  UNAUTHENTICATED: 1101,
+  INVALID_INPUT: 1102,
+  UNKNOWN_TOOL: 1103,
+  INTERNAL: 1104,
+} as const
+
+export type McpErrorCode = (typeof MCP_ERROR_CODES)[keyof typeof MCP_ERROR_CODES]
+
+const MCP_DISCRIMINANTS: Record<number, string> = {
+  [MCP_ERROR_CODES.UNAUTHENTICATED]: "McpUnauthenticated",
+  [MCP_ERROR_CODES.INVALID_INPUT]: "McpInvalidInput",
+  [MCP_ERROR_CODES.UNKNOWN_TOOL]: "McpUnknownTool",
+  [MCP_ERROR_CODES.INTERNAL]: "McpInternal",
+}
+
+export const MCP_ERROR_TAXONOMY: Record<number, PhaseErrorDescriptor> = Object.fromEntries(
+  Object.entries(MCP_DISCRIMINANTS).map(([code, discriminant]) => [
+    Number(code),
+    {
+      code: Number(code),
+      discriminant,
+      retryable: Number(code) === MCP_ERROR_CODES.INTERNAL,
+      userMessageKey: userMessageKey(discriminant),
+    } satisfies PhaseErrorDescriptor,
+  ]),
+)
+
+/** Look up a code from the contract, transport or MCP taxonomy. */
 export function describeAnyPhaseError(code: number): PhaseErrorDescriptor | null {
-  return PHASE_ERROR_TAXONOMY[code] ?? TRANSPORT_ERROR_TAXONOMY[code] ?? null
+  return PHASE_ERROR_TAXONOMY[code] ?? TRANSPORT_ERROR_TAXONOMY[code] ?? MCP_ERROR_TAXONOMY[code] ?? null
 }
 
 export function isPhase214Enabled(): boolean {

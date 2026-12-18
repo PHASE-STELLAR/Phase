@@ -176,6 +176,7 @@ export const ENV_SURFACES = {
     PHASE_ADMIN_KEY: credential("x-admin-key for admin routes such as /api/nft-index/subscribe."),
     PHASE_MODERATOR_KEY: credential("Key for moderator routes."),
     PHASE_REGULATOR_TOKEN: credential("Token for the regulator audit-export role."),
+    PHASE_AUDIT_EXPORT_SECRET: credential("HMAC secret that signs single-use audit export grants (phase-206)."),
     AGENT_API_KEY: credential("API key callers present to the agent routes."),
     FORGE_AGENT_API_KEY: credential("API key for the forge agent route."),
     CRON_SECRET: credential("Bearer secret Vercel Cron sends to cron routes."),
