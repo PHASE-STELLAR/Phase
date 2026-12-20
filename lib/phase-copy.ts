@@ -244,6 +244,34 @@ const PHASE_HOST_CONTRACT_ERRORS_EN: readonly string[] = [
   "That PHASE NFT id does not exist (NftNotFound).",
   "You are not the on-chain owner of that NFT (NotNftOwner).",
   "Cannot transfer a PHASE NFT to yourself (SelfTransfer).",
+  "Not authorized to approve or transfer this NFT (UnauthorizedApprover).",
+  "This transfer is not approved for the caller (NotApproved).",
+  "Invalid approval request (InvalidApproval).",
+  "The owner's NFT list is out of sync (InvalidOwnerTokenList).",
+  // 18..39: economy errors (no copy yet; fall through to the unknown template).
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "The protocol is already initialized; re-initialization is rejected (AlreadyInitialized).",
 ]
 
 const PHASE_HOST_CONTRACT_ERRORS_ES: readonly string[] = [
@@ -261,6 +289,34 @@ const PHASE_HOST_CONTRACT_ERRORS_ES: readonly string[] = [
   "Ese id de NFT PHASE no existe (NftNotFound).",
   "No sos el dueño on-chain de ese NFT (NotNftOwner).",
   "No podés transferir un NFT PHASE a vos mismo (SelfTransfer).",
+  "No estás autorizado para aprobar o transferir este NFT (UnauthorizedApprover).",
+  "Esta transferencia no está aprobada para quien llama (NotApproved).",
+  "Solicitud de aprobación inválida (InvalidApproval).",
+  "La lista de NFT del titular está desincronizada (InvalidOwnerTokenList).",
+  // 18..39: economy errors (no copy yet; fall through to the unknown template).
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "El protocolo ya está inicializado; se rechaza la re-inicialización (AlreadyInitialized).",
 ]
 
 const PHASE_HOST_CONTRACT_UNKNOWN_EN =
@@ -2850,6 +2906,43 @@ export const phaseCopy: Record<
  * `__proto__` or `constructor`.
  */
 export const SUPPORTED_LANGS = ["en", "es"] as const satisfies readonly AppLang[]
+
+export const PREDICTION_RESOLUTION_COPY: Record<AppLang, {
+  open: string
+  proposed: string
+  challenged: string
+  resolved: string
+  challengeWindow: string
+  pollOpen: string
+  pollClosed: string
+  evidenceLabel: string
+}> = {
+  en: {
+    open: "Resolution is open",
+    proposed: "Creator proposed an outcome; challenge window is open",
+    challenged: "Resolution challenged; community poll is open",
+    resolved: "Resolution finalized",
+    challengeWindow: "Challenge window",
+    pollOpen: "Community resolution poll is open",
+    pollClosed: "Community resolution poll is closed",
+    evidenceLabel: "Challenge evidence",
+  },
+  es: {
+    open: "La resolución está abierta",
+    proposed: "El creador propuso un resultado; el período de disputa está abierto",
+    challenged: "Resolución disputada; la votación comunitaria está abierta",
+    resolved: "Resolución finalizada",
+    challengeWindow: "Período de disputa",
+    pollOpen: "La votación comunitaria de resolución está abierta",
+    pollClosed: "La votación comunitaria de resolución está cerrada",
+    evidenceLabel: "Evidencia de disputa",
+  },
+}
+
+export function pickPredictionResolutionCopy(lang: unknown) {
+  const safeLang = lang === "es" ? "es" : "en"
+  return PREDICTION_RESOLUTION_COPY[safeLang]
+}
 
 export function pickCopy(lang: unknown) {
   const safeLang: AppLang =

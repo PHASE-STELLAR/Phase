@@ -1,39 +1,28 @@
-import { NextRequest, NextResponse } from "next/server";
-import { isFeatureEnabled } from "@/lib/feature-flags";
-import { listMcpTools, handleMcpRpc } from "@/lib/mcp-server";
+import { NextRequest, NextResponse } from "next/server"
+import { handleMcpRequest, isMcpServerEnabled, listMcpTools } from "@/lib/mcp-server"
 
-export const dynamic = "force-dynamic";
+export const runtime = "nodejs"
+export const dynamic = "force-dynamic"
 
-export async function GET() {
-  if (!isFeatureEnabled("phase-152")) {
-    return NextResponse.json({ error: "Feature phase-152 disabled" }, { status: 404 });
-  }
-
-  return NextResponse.json({
-    name: "phase-mcp-server",
-    version: "1.0.0",
-    protocolVersion: "2024-11-05",
-    tools: listMcpTools(),
-  });
+function disabled() {
+  return NextResponse.json({ error: "MCP_DISABLED" }, { status: 404 })
 }
 
-export async function POST(req: NextRequest) {
-  if (!isFeatureEnabled("phase-152")) {
-    return NextResponse.json({ error: "Feature phase-152 disabled" }, { status: 404 });
-  }
+/** Unauthenticated metadata would reveal nothing useful; discovery uses `tools/list` over POST. */
+export async function GET(request: NextRequest) {
+  if (!isMcpServerEnabled()) return disabled()
+  const res = await handleMcpRequest(
+    new Request(request.url, {
+      method: "POST",
+      headers: request.headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    }),
+  )
+  return NextResponse.json(res.body, { status: res.status, headers: res.headers })
+}
 
-  try {
-    const payload = await req.json();
-    const response = await handleMcpRpc(payload);
-    return NextResponse.json(response);
-  } catch (err: any) {
-    return NextResponse.json(
-      {
-        jsonrpc: "2.0",
-        id: null,
-        error: { code: -32700, message: "Parse error: " + (err.message || "Invalid JSON") },
-      },
-      { status: 400 },
-    );
-  }
+export async function POST(request: NextRequest) {
+  if (!isMcpServerEnabled()) return disabled()
+  const res = await handleMcpRequest(request)
+  return NextResponse.json(res.body, { status: res.status, headers: { "Cache-Control": "no-store", ...res.headers } })
 }

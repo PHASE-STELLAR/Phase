@@ -37,6 +37,21 @@ export const PREVIEW_VERIFY_RESULTS = [
 ] as const
 
 export const WASH_FLAG_REASONS = ["self_trade", "circular", "rapid_flip", "sybil_cluster", "wash_loop"] as const
+export const PREDICTION_RESOLUTION_REASONS = [
+  "unauthorized",
+  "version_conflict",
+  "challenge_closed",
+  "self_challenge",
+  "poll_closed",
+  "duplicate_vote",
+  "poll_open",
+  "poll_tied",
+  "warehouse_unavailable",
+  "proposed",
+  "challenged",
+  "voted",
+  "resolved",
+] as const
 
 /** phase-146 decision labels; every moderation counter maps from one of these. */
 export const MODERATION_DECISIONS = ["auto_allow", "human_review", "auto_hold"] as const
@@ -99,6 +114,7 @@ export const SECURITY_REASON_CODES = [
   ...CUSTODIAN_RELEASE_REASONS,
   ...SYBIL_DECISION_REASONS,
   ...PRE_CREDIT_GATE_REASONS,
+  ...PREDICTION_RESOLUTION_REASONS,
   ...REFERRAL_QUEST_REASONS,
 ] as const
 
@@ -178,8 +194,12 @@ export const SECURITY_COUNTER_REGISTRY = {
   image_variant_generated: { surface: "ai", reasons: NO_REASONS },
   image_crop_focal_computed: { surface: "ai", reasons: NO_REASONS },
   winback_dormant_detected: { surface: "growth", reasons: NO_REASONS },
+  winback_cohort_assigned: { surface: "growth", reasons: NO_REASONS },
   winback_experiment_dispatched: { surface: "growth", reasons: NO_REASONS },
   winback_fatigue_suppressed: { surface: "growth", reasons: NO_REASONS },
+  winback_duplicate_suppressed: { surface: "growth", reasons: NO_REASONS },
+  winback_converted: { surface: "growth", reasons: NO_REASONS },
+  winback_warehouse_failed: { surface: "growth", reasons: NO_REASONS },
   referral_quest_code_issued: { surface: "growth", reasons: NO_REASONS },
   referral_quest_enrollment: { surface: "growth", reasons: REFERRAL_QUEST_REASONS },
   ve_lock_created: { surface: "governance", reasons: NO_REASONS },
@@ -221,6 +241,8 @@ export const SECURITY_COUNTER_REGISTRY = {
   prediction_market_resolved: { surface: "market", reasons: NO_REASONS },
   prediction_payout_claimed: { surface: "market", reasons: NO_REASONS },
   prediction_position_opened: { surface: "market", reasons: NO_REASONS },
+  prediction_resolution_transition: { surface: "market", reasons: ["proposed", "challenged", "voted", "resolved"] },
+  prediction_resolution_rejected: { surface: "market", reasons: ["unauthorized", "version_conflict", "challenge_closed", "self_challenge", "poll_closed", "duplicate_vote", "poll_open", "poll_tied", "warehouse_unavailable"] },
   pricing_citation_rejected: { surface: "market", reasons: NO_REASONS },
   pricing_insufficient_comps: { surface: "market", reasons: NO_REASONS },
   pricing_outcome_recorded: { surface: "market", reasons: NO_REASONS },
@@ -314,6 +336,24 @@ export const SECURITY_COUNTER_REGISTRY = {
   rpc_shared_cache_hit: { surface: "operations", reasons: NO_REASONS },
   rpc_shared_cache_miss: { surface: "operations", reasons: NO_REASONS },
   rpc_shared_cache_stale: { surface: "operations", reasons: NO_REASONS },
+  // phase-201/202/204/206: closed counters, no wallet/CID labels.
+  mcp_ro_calls_ok: { surface: "operations", reasons: NO_REASONS },
+  mcp_ro_unauthenticated: { surface: "operations", reasons: NO_REASONS },
+  mcp_ro_invalid_input: { surface: "operations", reasons: NO_REASONS },
+  mcp_ro_rate_limited: { surface: "operations", reasons: NO_REASONS },
+  mcp_ro_unknown_tool: { surface: "operations", reasons: NO_REASONS },
+  legal_hold_created: { surface: "privacy", reasons: NO_REASONS },
+  legal_hold_denied: { surface: "privacy", reasons: NO_REASONS },
+  legal_hold_erasure_skipped: { surface: "privacy", reasons: NO_REASONS },
+  legal_hold_retention_skipped: { surface: "privacy", reasons: NO_REASONS },
+  audit_export_grant_issued: { surface: "privacy", reasons: NO_REASONS },
+  audit_export_grant_rejected: { surface: "privacy", reasons: NO_REASONS },
+  audit_export_completed: { surface: "privacy", reasons: NO_REASONS },
+  audit_export_rows_withheld: { surface: "privacy", reasons: NO_REASONS },
+  lore_consistency_runs: { surface: "ai", reasons: NO_REASONS },
+  lore_consistency_findings_new: { surface: "ai", reasons: NO_REASONS },
+  lore_consistency_findings_dismissed: { surface: "moderation", reasons: NO_REASONS },
+  lore_consistency_template_fallback: { surface: "ai", reasons: NO_REASONS },
   preview_isolation_violation: { surface: "deployment", reasons: NO_REASONS },
   preview_cron_blocked: { surface: "deployment", reasons: NO_REASONS },
   leaderboard_entries_ingested: { surface: "growth", reasons: NO_REASONS },

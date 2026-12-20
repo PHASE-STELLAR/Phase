@@ -58,7 +58,6 @@ jobs:
       - name: Verify edge entries bundle and boot without Node-only APIs
         run: npm run edge:check
       - name: Lint
-        continue-on-error: true
         run: npm run lint
       - name: Type check
         run: npm run typecheck

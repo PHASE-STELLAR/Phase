@@ -493,6 +493,115 @@ CREATE TABLE IF NOT EXISTS anomaly_detections (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_anomaly_detections_metric ON anomaly_detections(metric, created_at DESC);
+
+-- phase-204: append-only legal holds keyed by hashed subject. Expiry is
+-- explicit and required; rows can never be updated or deleted, so hold metadata
+-- survives every erasure and retention workflow.
+CREATE TABLE IF NOT EXISTS legal_holds (
+  id            TEXT PRIMARY KEY,
+  subject_kind  TEXT NOT NULL,
+  subject_hash  TEXT NOT NULL,
+  reason_code   TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  expires_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_legal_holds_subject ON legal_holds (subject_kind, subject_hash, expires_at);
+CREATE TRIGGER IF NOT EXISTS legal_holds_no_update BEFORE UPDATE ON legal_holds
+BEGIN SELECT RAISE(ABORT, 'legal_holds is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS legal_holds_no_delete BEFORE DELETE ON legal_holds
+BEGIN SELECT RAISE(ABORT, 'legal_holds is append-only'); END;
+CREATE TABLE IF NOT EXISTS legal_hold_audit (
+  id            TEXT PRIMARY KEY,
+  at            INTEGER NOT NULL,
+  decision      TEXT NOT NULL,
+  subject_kind  TEXT NOT NULL,
+  subject_hash  TEXT NOT NULL,
+  reason_code   TEXT NOT NULL,
+  hold_id       TEXT
+);
+CREATE TRIGGER IF NOT EXISTS legal_hold_audit_no_update BEFORE UPDATE ON legal_hold_audit
+BEGIN SELECT RAISE(ABORT, 'legal_hold_audit is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS legal_hold_audit_no_delete BEFORE DELETE ON legal_hold_audit
+BEGIN SELECT RAISE(ABORT, 'legal_hold_audit is append-only'); END;
+
+-- phase-206: single-use export grants and the audit trail of every export.
+CREATE TABLE IF NOT EXISTS audit_export_grants (
+  jti          TEXT PRIMARY KEY,
+  expires_at   INTEGER NOT NULL,
+  consumed_at  INTEGER
+);
+CREATE TABLE IF NOT EXISTS audit_export_log (
+  id        TEXT PRIMARY KEY,
+  at        INTEGER NOT NULL,
+  jti       TEXT NOT NULL,
+  outcome   TEXT NOT NULL,
+  rows      INTEGER NOT NULL DEFAULT 0,
+  withheld  INTEGER NOT NULL DEFAULT 0
+);
+
+-- phase-201: cross-world lore consistency findings. The id is a deterministic
+-- hash of the contradiction, so re-running the audit cannot duplicate a row;
+-- every curator decision is a version-guarded rewrite.
+CREATE TABLE IF NOT EXISTS lore_consistency_findings (
+  id              TEXT PRIMARY KEY,
+  entity          TEXT NOT NULL,
+  attribute       TEXT NOT NULL,
+  value_a         TEXT NOT NULL,
+  value_b         TEXT NOT NULL,
+  token_id_a      INTEGER NOT NULL,
+  token_id_b      INTEGER NOT NULL,
+  collection_a    INTEGER NOT NULL,
+  collection_b    INTEGER NOT NULL,
+  evidence_a      TEXT NOT NULL,
+  evidence_b      TEXT NOT NULL,
+  explanation_en  TEXT NOT NULL,
+  explanation_es  TEXT NOT NULL,
+  copy_source     TEXT NOT NULL,
+  state           TEXT NOT NULL DEFAULT 'open',
+  dismiss_reason  TEXT,
+  resolved_by     TEXT,
+  version         INTEGER NOT NULL DEFAULT 1,
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lore_consistency_state ON lore_consistency_findings (state, created_at DESC);
+
+-- phase-143 (issue #615): dormant-wallet winback experiment cohorts.
+--
+-- winback_cohorts: stable per-wallet cohort assignment persisted so the same
+-- wallet never flips between cohorts across evaluations (sticky bucketing
+-- delegated to lib/experiments.ts via the phase-174 framework).  wallet is
+-- stored as SHA-256(wallet.toUpperCase()) so raw addresses never land here.
+-- converted_at marks a first-party activity event after dispatch, which
+-- suppresses all future winback messages for this wallet.
+CREATE TABLE IF NOT EXISTS winback_cohorts (
+  wallet_hash   TEXT PRIMARY KEY,
+  experiment_id TEXT NOT NULL,
+  cohort        TEXT NOT NULL,
+  bucket        INTEGER NOT NULL,
+  holdout       INTEGER NOT NULL DEFAULT 0,
+  converted_at  INTEGER,
+  assigned_at   INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_winback_cohorts_experiment ON winback_cohorts (experiment_id, cohort);
+CREATE INDEX IF NOT EXISTS idx_winback_cohorts_converted ON winback_cohorts (converted_at) WHERE converted_at IS NOT NULL;
+
+-- winback_deliveries: idempotency ledger for outbound reactivation messages.
+-- delivery_key is SHA-256(wallet_hash || experiment_id || dispatch_epoch_day)
+-- so a cron retry within the same UTC day cannot create a second row.
+-- status: 'sent' | 'suppressed_duplicate' | 'suppressed_converted' | 'suppressed_control'
+CREATE TABLE IF NOT EXISTS winback_deliveries (
+  delivery_key   TEXT PRIMARY KEY,
+  wallet_hash    TEXT NOT NULL,
+  experiment_id  TEXT NOT NULL,
+  cohort         TEXT NOT NULL,
+  hook           TEXT NOT NULL,
+  status         TEXT NOT NULL,
+  dispatched_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_winback_deliveries_wallet ON winback_deliveries (wallet_hash, dispatched_at DESC);
+CREATE INDEX IF NOT EXISTS idx_winback_deliveries_experiment ON winback_deliveries (experiment_id, dispatched_at DESC);
 `;
 
 // Issue #89 (phase-140): `listings` predates the creator/royalty concept, so
@@ -576,6 +685,7 @@ export function getDb(): DatabaseSync {
     db.exec("BEGIN IMMEDIATE;");
     migrationStarted = true;
     db.exec(SCHEMA);
+    db.exec("DROP INDEX IF EXISTS idx_buyback_burn_epoch;");
     ensureListingColumns(db);
     ensureOfferColumns(db);
     // Idempotent migration for databases created before signature_verified existed.
