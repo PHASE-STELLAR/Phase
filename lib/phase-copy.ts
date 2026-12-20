@@ -362,6 +362,23 @@ export type IntegrationCopy = {
   screeningUnavailable: string
 }
 
+export type MultiIssuerLiqCopy = {
+  /** Label shown when resolving the active issuer from toml (spinner). */
+  resolvingIssuer: string
+  /** Shown when no CURRENCIES row matches the expected code. */
+  issuerNotFound: string
+  /** Shown when SAC derivation succeeds for the active issuer. */
+  sacDerived: string
+  /** Shown when trustline exists for at least one known issuer. */
+  trustlineActive: string
+  /** Shown when no trustline exists for any known issuer. */
+  trustlineMissing: string
+  /** Shown when Horizon balance aggregation returns zero across all issuers. */
+  zeroBalance: string
+  /** Shown when issuer rotation is detected (env issuer vs toml issuer mismatch). */
+  issuerRotationWarning: string
+}
+
 export const phaseCopy: Record<
   AppLang,
   {
@@ -529,6 +546,8 @@ export const phaseCopy: Record<
       textPlaceholder: string
     }
     imageValidation: ImageUriValidationMessages
+    /** phase-291 — multi-issuer classic LIQ alignment (Spike 529 / issue #393). */
+    multiIssuerLiq: MultiIssuerLiqCopy
     /** phase-220/221/167/182 — copy for the four gated integration surfaces. */
     gatedIntegrations: {
       explorer: {
@@ -1114,6 +1133,15 @@ export const phaseCopy: Record<
       "kycRequired": "Identity verification is required for this amount.",
       "sanctionsBlocked": "This wallet cannot use this service.",
       "screeningUnavailable": "Screening is unavailable. Try again later."
+    },
+    multiIssuerLiq: {
+      resolvingIssuer: "Resolving issuer…",
+      issuerNotFound: "No matching CURRENCIES row found in stellar.toml.",
+      sacDerived: "SAC contract address derived.",
+      trustlineActive: "Trustline active.",
+      trustlineMissing: "No PHASELQ trustline found. Add one to continue.",
+      zeroBalance: "Balance is zero across all known issuers.",
+      issuerRotationWarning: "Issuer mismatch detected between env and stellar.toml.",
     },
     nav: {
       home: "← Home",
@@ -2054,6 +2082,15 @@ export const phaseCopy: Record<
       "kycRequired": "Este monto requiere verificación de identidad.",
       "sanctionsBlocked": "Esta billetera no puede usar este servicio.",
       "screeningUnavailable": "Verificación no disponible. Reintentá más tarde."
+    },
+    multiIssuerLiq: {
+      resolvingIssuer: "Resolviendo emisor…",
+      issuerNotFound: "No se encontró una fila CURRENCIES en stellar.toml.",
+      sacDerived: "Dirección del contrato SAC derivada.",
+      trustlineActive: "Trustline activo.",
+      trustlineMissing: "No se encontró trustline de PHASELQ. Añadí uno para continuar.",
+      zeroBalance: "El saldo es cero en todos los emisores conocidos.",
+      issuerRotationWarning: "Se detectó discordancia de emisor entre env y stellar.toml.",
     },
     nav: {
       home: "← Inicio",
