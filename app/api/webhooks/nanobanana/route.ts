@@ -7,6 +7,7 @@ import { serverLog } from "@/lib/server-logger"
  * Security:
  *  - HMAC-SHA256 signature verified against NANOBANANA_WEBHOOK_SECRET
  *    using the raw request body and the `x-nanobanana-signature` header.
+ *  - Fail-closed: if the secret is unset, every request is rejected (401).
  *  - Requests without a valid signature are rejected (401) and logged to the DLQ.
  *
  * Success flow:
@@ -22,7 +23,6 @@ import { serverLog } from "@/lib/server-logger"
  */
 
 import { NextRequest, NextResponse } from "next/server"
-import { createHmac, timingSafeEqual } from "node:crypto"
 import {
   getGenerationJobByTaskId,
   updateGenerationJob,
@@ -33,6 +33,7 @@ import { publishIpfsStep } from "@/lib/forge/ipfs-publisher"
 import { mintNftStep } from "@/lib/forge/pipeline"
 import { normalizeForgeImageStyleMode, normalizeForgeOutputLang } from "@/lib/forge/prompt-builder"
 import { isAnalyticsWarehouseEnabled, recordWarehouseEvent } from "@/lib/analytics-warehouse"
+import { verifyNanobananaSignature } from "@/lib/nanobanana-signature"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -44,30 +45,11 @@ function getWebhookSecret(): string | null {
 }
 
 /**
- * Verifies the HMAC-SHA256 signature on the raw body.
- * NanoBanana sends the signature as `x-nanobanana-signature: sha256=<hex>`.
+ * Fail-closed: when the secret is missing or the signature does not match,
+ * the callback is rejected. See lib/nanobanana-signature.ts.
  */
 function verifyWebhookSignature(rawBody: string, signatureHeader: string | null): boolean {
-  const secret = getWebhookSecret()
-  if (!secret) {
-    // No secret configured — skip signature check (development / initial setup)
-    serverLog.warn("[nanobanana-webhook] NANOBANANA_WEBHOOK_SECRET not set; skipping signature check")
-    return true
-  }
-  if (!signatureHeader) return false
-
-  // Strip "sha256=" prefix if present
-  const receivedHex = signatureHeader.startsWith("sha256=")
-    ? signatureHeader.slice(7)
-    : signatureHeader
-
-  const expected = createHmac("sha256", secret).update(rawBody, "utf8").digest("hex")
-
-  try {
-    return timingSafeEqual(Buffer.from(receivedHex, "hex"), Buffer.from(expected, "hex"))
-  } catch {
-    return false
-  }
+  return verifyNanobananaSignature(getWebhookSecret(), rawBody, signatureHeader)
 }
 
 // ─── Payload types ────────────────────────────────────────────────────────────
@@ -198,17 +180,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       errorMessage: `Invalid signature. Header: ${signatureHeader ?? "(none)"}`,
       rawPayload: rawBody.slice(0, 1000),
     }).catch(() => {})
-    // Return 401 only when secret IS configured (otherwise log and proceed)
-    if (getWebhookSecret()) {
-      if (isAnalyticsWarehouseEnabled()) {
-        void recordWarehouseEvent({
-          surface: "forge",
-          stage: "webhook_rejected",
-          reason: "invalid_signature",
-        }).catch(() => {})
-      }
-      return NextResponse.json({ error: "Invalid signature" }, { status: 401 })
+    if (isAnalyticsWarehouseEnabled()) {
+      void recordWarehouseEvent({
+        surface: "forge",
+        stage: "webhook_rejected",
+        reason: "invalid_signature",
+      }).catch(() => {})
     }
+    return NextResponse.json({ error: "Invalid signature" }, { status: 401 })
   }
 
   // Parse payload

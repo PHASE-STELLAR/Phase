@@ -27,6 +27,7 @@
     "seed:phaser-prueba": "cd scripts && npx tsx seed-phaser-prueba.ts",
     "start": "next start",
     "security:audit": "npm audit --audit-level=high",
+    "security:secrets": "node scripts/check-secrets.mjs",
     "security:secret-rotation": "tsx scripts/check-secret-rotation.ts",
     "generate:stellar-toml": "tsx scripts/generate-stellar-toml.ts",
     "verify:stellar-toml": "tsx scripts/generate-stellar-toml.ts --verify",
