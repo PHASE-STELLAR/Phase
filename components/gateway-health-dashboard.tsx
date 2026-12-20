@@ -46,7 +46,7 @@ export function GatewayHealthDashboard({ className }: { className?: string }) {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch("/api/phase-nft/custodian-release", { headers: { Accept: "application/json" }, cache: "no-store" })
+      const res = await fetch("/api/phase-nft/gateway-health", { headers: { Accept: "application/json" }, cache: "no-store" })
       if (res.status === 404) {
         setError("Dashboard disabled (flag off)")
         setData(null)
