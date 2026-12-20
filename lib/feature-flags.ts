@@ -126,6 +126,7 @@ import { incSecurityCounter } from "@/lib/security-counters"
  *   and idempotent outcomes (issue #748)
  * - phase-288: NFT listing and bulk listing integration with atomic transactions
  *   and per-item error handling (issue #749)
+ * - phase-290: chamber decomposition — fusion-chamber.tsx god-component split into terminal/artifact/wizard/gauge/exporter/log/catalog/chrome sub-components + real useChamberSettlement hook with offline settle queue and desync recovery (spike 534 / issue #398)
  * - phase-289: AI pipeline step orchestration with centralized schema validation,
  *   bounded retries and deterministic fallback (issue #750)
  * - phase-251: Phase NFT custodian release flow with signed authorization,
@@ -298,6 +299,7 @@ export type PhaseFeatureFlag =
   | "phase-287"
   | "phase-288"
   | "phase-289"
+  | "phase-290"
   | "phase-224"
   | "phase-225"
   | "phase-228"
@@ -458,6 +460,7 @@ const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
   "phase-287": ["NEXT_PUBLIC_FEATURE_PHASE_287", "FEATURE_PHASE_287"],
   "phase-288": ["NEXT_PUBLIC_FEATURE_PHASE_288", "FEATURE_PHASE_288"],
   "phase-289": ["NEXT_PUBLIC_FEATURE_PHASE_289", "FEATURE_PHASE_289"],
+  "phase-290": ["NEXT_PUBLIC_FEATURE_PHASE_290", "FEATURE_PHASE_290"],
   "phase-224": ["NEXT_PUBLIC_FEATURE_PHASE_224", "FEATURE_PHASE_224"],
   "phase-225": ["NEXT_PUBLIC_FEATURE_PHASE_225", "FEATURE_PHASE_225"],
   "phase-228": ["NEXT_PUBLIC_FEATURE_PHASE_228", "FEATURE_PHASE_228"],
@@ -609,6 +612,7 @@ export const ALL_FEATURE_FLAGS: readonly PhaseFeatureFlag[] = [
   "phase-287",
   "phase-288",
   "phase-289",
+  "phase-290",
   "phase-224",
   "phase-225",
   "phase-228",
