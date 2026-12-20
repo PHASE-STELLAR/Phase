@@ -15,7 +15,7 @@ import {
 } from "@/lib/classic-liq"
 import { humanizePhaseError } from "@/lib/phase-error-presentation"
 import { pickCopy } from "@/lib/phase-copy"
-import { extractBaseAddress } from "@stellar/stellar-sdk"
+import { comparableStellarAccountG } from "@/lib/stellar-address"
 import {
   formatLiq,
   getPublicClassicLiqIssuerG,
@@ -27,16 +27,6 @@ import { playTacticalUiClick } from "@/lib/tactical-ui-click"
 import { cn } from "@/lib/utils"
 import { albedoRetiredSignMessage, isAlbedoRetired } from "@/lib/albedo-sunset"
 import { ExplorerEnrichmentPanel } from "@/components/explorer-enrichment-panel"
-
-function comparableStellarAccountG(addr: string): string {
-  const t = addr.trim()
-  if (!t) return ""
-  try {
-    return extractBaseAddress(t).trim().toUpperCase()
-  } catch {
-    return t.toUpperCase()
-  }
-}
 
 type RewardType = "genesis" | "daily" | "quest_connect_wallet" | "quest_first_collection" | "quest_first_settle"
 

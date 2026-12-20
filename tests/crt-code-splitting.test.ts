@@ -1,11 +1,9 @@
+import { describe, it, vi } from "vitest"
 /**
  * phase-66: component-level code-splitting for heavy CRT widgets — tests
- * Run: npx tsx tests/crt-code-splitting.test.ts
+ * Run: npx vitest run tests/crt-code-splitting.test.ts
  */
 import assert from "node:assert/strict"
-
-process.env.NEXT_PUBLIC_FEATURE_PHASE_66 = "1"
-process.env.FEATURE_PHASE_66 = "1"
 
 import {
   CRT_CHUNK_REGISTRY,
@@ -16,6 +14,11 @@ import {
   isPhase66Enabled,
   resolveCrtWidgetChunk,
 } from "@/lib/profile-store"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_66 = "1"
+  process.env.FEATURE_PHASE_66 = "1"
+})
 
 async function testFlagEnabled() {
   assert.equal(isPhase66Enabled(), true)
@@ -98,18 +101,12 @@ async function testWiringAudit() {
   console.log("✓ wiring audit succeeds")
 }
 
-async function run() {
-  await testFlagEnabled()
-  await testResolveAllWidgetChunks()
-  await testDeviceAwareDeferral()
-  await testBundleSavingsSummary()
-  await testUnknownWidgetThrows()
-  await testFlagDisabledBlocksResolution()
-  await testWiringAudit()
-  console.log("\nAll CRT code-splitting (phase-66) tests passed.\n")
-}
-
-run().catch((e) => {
-  console.error(e)
-  process.exit(1)
+describe("crt-code-splitting", () => {
+  it("flag enabled", testFlagEnabled)
+  it("resolve all widget chunks", testResolveAllWidgetChunks)
+  it("device aware deferral", testDeviceAwareDeferral)
+  it("bundle savings summary", testBundleSavingsSummary)
+  it("unknown widget throws", testUnknownWidgetThrows)
+  it("flag disabled blocks resolution", testFlagDisabledBlocksResolution)
+  it("wiring audit", testWiringAudit)
 })

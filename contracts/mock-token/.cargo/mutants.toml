@@ -1,0 +1,5 @@
+# cargo-mutants: SEP-41 supply and authorization paths.
+# Run: cd contracts/mock-token && cargo mutants
+examine_globs = ["src/lib.rs"]
+examine_re = ["initialize", "mint", "transfer", "approve", "allowance", "burn", "clawback", "set_admin", "kill_switch"]
+timeout_multiplier = 3.0

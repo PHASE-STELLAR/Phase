@@ -493,9 +493,24 @@ npm run lint
 npm test
 ```
 
-`npm test` (vitest) covers the JSON store concurrency contract described in §5.3,
-including the 50-concurrent-writer cases. Each test runs against its own
-`PHASE_SERVER_DATA_DIR` temp directory, so it never touches `.data`.
+`npm test` (vitest) is the single TypeScript test harness. `vitest.config.ts`
+declares two projects that run in one invocation and share one coverage report
+(`npm run test:coverage`):
+
+- `unit` — `lib/__tests__/**/*.test.ts` (`npm run test:unit`), including the
+  JSON store concurrency contract described in §5.3 and its
+  50-concurrent-writer cases.
+- `integration` — `tests/**/*.test.ts` (`npm run test:integration`). These were
+  standalone `tsx` / `node:test` scripts that CI never ran; they are now
+  `describe` / `it` suites. `tests/setup.ts` gives every test file a fresh
+  `PHASE_SERVER_DATA_DIR` (also `PHASE_DATA_DIR` / `PHASE_DATA_ROOT`) temp
+  directory, restores real timers after each test and deletes the directory
+  afterwards; the project runs in the `forks` pool with `isolate: true`, so
+  parallel workers never share `.data`. Env that a module reads at import time
+  is set inside `vi.hoisted(...)`.
+
+`npm run test:adapters` runs only the SEP-50 / bridge / cross-chain / flag
+suites (used by `.github/workflows/flag-integrity.yml`).
 
 Contract commands are documented in [`contracts/README.md`](../contracts/README.md).
 
@@ -503,8 +518,9 @@ Contract commands are documented in [`contracts/README.md`](../contracts/README.
 
 `.github/workflows/ci.yml` runs on every PR and push to `main`:
 
-- `contracts` — compiles and tests both Soroban crates (`mock-token`, `phase-protocol`) against `wasm32-unknown-unknown`.
+- `contracts` — compiles and tests every Soroban crate (`mock-token`, `phase-protocol`, `explorer-metadata`, `proof-relay`) against `wasm32-unknown-unknown`.
 - `web` — `npm run lint` (non-blocking: 286 pre-existing errors), `npm run typecheck` and `npm test` (both blocking), and `npm run build`.
+- `.github/workflows/mutation-testing.yml` — weekly (Monday 04:17 UTC) and on `workflow_dispatch`: runs `cargo mutants` per crate with the crate's `.cargo/mutants.toml` and fails if any mutant in the configured auth / replay-guard / fee-split / bond-slashing functions survives; the `mutants.out` report is uploaded as an artifact.
 - `deploy-staging` — on push to `main` only, behind a `staging` GitHub environment: builds + optimizes `phase-protocol` and runs `scripts/deploy-phase-sep50.ts` against testnet using repo secrets/vars.
 
 ---
@@ -751,7 +767,7 @@ Flag: `phase-176` (`NEXT_PUBLIC_FEATURE_PHASE_176` / `FEATURE_PHASE_176`). Defau
 
 - `lib/cost-budgets.ts`: Closed `COST_SURFACES` taxonomy; per-surface budgets from `PHASE_COST_BUDGET_<SURFACE>` (units; unset = unlimited); persisted daily burn windows in `cost-budgets.json` (window length `PHASE_COST_BUDGET_WINDOW_MS`, default 24h). Warning at 80% (`PHASE_COST_BUDGET_WARNING_RATIO`), halt at ≥100%.
 - Kill-switch: `isSurfaceHalted(surface)` (process-local cache refreshed under the store lock); `forge-agent` and `agent/forge` refuse with `503 FORGE_SURFACE_HALTED` + `Retry-After: 300` before spend; refused charges increment `budget_halt_refusal`.
-- Alerts: `evaluateSurfaceBudgets` fires `sendWebhookAlert` only on alert-level transitions (warning / critical / recovery info). Hourly cron `GET /api/cron/cost-budgets` (`CRON_SECRET` / `x-vercel-cron` auth, registered in `vercel.json`); operator view `GET /api/cost-budgets/health` evaluates without alerts.
+- Alerts: `evaluateSurfaceBudgets` fires `sendWebhookAlert` only on alert-level transitions (warning / critical / recovery info). Hourly cron `GET /api/cron/cost-budgets` (`authorizeCronRequest` + `guardCronExecution`, see §33; registered in `vercel.json`); operator view `GET /api/cost-budgets/health` evaluates without alerts.
 - Findings: `docs/spikes/614-cost-accounting-budgets-findings.md`.
 
 ## 23. Billing and metering for paid forge tiers (spike 615)
@@ -833,7 +849,7 @@ Flag: `phase-179` (`NEXT_PUBLIC_FEATURE_PHASE_179` / `FEATURE_PHASE_179`). Defau
 - `executeWalletErasure(wallet)`: validates the `G...` address, runs `assertNoLegalHold("wallet", …, "erasure")` (a hit → `RetentionErasureError LEGAL_HOLD_ACTIVE`, HTTP 423 in the route, `gdpr_erasure_blocked` counted, nothing deleted), then erases five registered domains (`ERASURE_TARGETS`: notifications, age declarations, follows, push subscriptions, auth sessions) and appends a receipt to `gdpr-erasure-log.json` — fingerprint only, capped at 1000 receipts, schema `phase-gdpr-article-17-erasure` 1.0.0.
 - Deliberate exclusion: `terms-consents.json` is never erased (Art. 17(3)(b) proof of legal basis). SQLite tables are a documented partial slice.
 - `POST /api/user/erasure`: fail-closed auth — admin key (`checkAdminKey`) or a matching `x-wallet-address`/`acting_wallet` header; missing header 401, mismatch 403, hold 423.
-- `GET /api/cron/retention-sweep`: daily 03:15 UTC, `validateCronAuth` + `isCronBlockedInPreview` + `isRestoreInProgress` (503 + `Retry-After`).
+- `GET /api/cron/retention-sweep`: daily 03:15 UTC, `authorizeCronRequest` + `guardCronExecution` (preview fence, restore marker → 503 + `Retry-After`), see §33.
 
 ## 26. Analytics warehouse export: Parquet and NDJSON (spike 618)
 
@@ -856,7 +872,7 @@ Flag: `phase-181` (`NEXT_PUBLIC_FEATURE_PHASE_181` / `FEATURE_PHASE_181`). Defau
   - balances — `detectBalanceDrops`: ≥15% warning, ≥35% critical vs the previous run; no baseline needed.
 - Baseline hygiene: `detectAnomalies` measures BEFORE pushing, so a sample never pollutes its own reference; history rings cap at `maxHistory` 100 in `anomaly-baselines.json` (schema `phase-anomaly-baselines` 1.0.0).
 - `routeAnomalyAlerts` fans findings out through `sendWebhookAlert` with titles `Anomaly <kind>: <metric>` — distinct per kind+metric so the 15-minute `type:title` dedup cannot mask a second metric; attempts count `anomaly_alerts_routed`.
-- `GET /api/cron/anomaly-detect`: hourly at minute 5, `validateCronAuth` + preview fence + restore marker, then `collectAnomalySample` (volume SQL, counter snapshot, latest distributor health balances) → `detectAnomalies` → persist → route alerts → respond with findings.
+- `GET /api/cron/anomaly-detect`: hourly at minute 5, `authorizeCronRequest` + `guardCronExecution` (preview fence + restore marker, §33), then `collectAnomalySample` (volume SQL, counter snapshot, latest distributor health balances) → `detectAnomalies` → persist → route alerts → respond with findings.
 - Counters: `anomaly_checks_run`, `anomaly_volume_breaches`, `anomaly_counter_breaches`, `anomaly_balance_breaches`, `anomaly_alerts_routed`.
 - Not covered: per-channel alert thresholds, alert suppression windows beyond the webhook dedup, and a volume baseline warmer than one value per run.
 
@@ -931,5 +947,103 @@ Root spikes: `SPIKE_645_SEP50_CONFORMANCE.md`, `SPIKE_646_EVM_BRIDGE.md`,
 ```bash
 npm run flags:check
 npm run drill:kill-switch
-npm run test:adapters   # node:test adapter/flag checks (npm test runs vitest)
+npm run test:adapters   # vitest subset: flag, SEP-50, bridge, cross-chain suites
 ```
+
+## 33. Cron authorization boundary (`lib/ops/cron-auth.ts`)
+
+Every `/api/cron/*` route (`faucet-health`, `cost-budgets`, `anomaly-detect`,
+`retention-sweep`, `backup-snapshot`) delegates to one module instead of a
+copy-pasted `validateCronAuth`:
+
+- `authorizeCronRequest(req)` → `401` unless the caller is trusted:
+  development without `CRON_SECRET` is open; `x-vercel-cron` is honoured only
+  when `previewTrustsVercelCronHeader()` allows it (never in a phase-173
+  isolated preview); otherwise `Authorization: Bearer <CRON_SECRET>` must match.
+  `CRON_SECRET` unset outside development fails closed.
+- `cronSecretMatches(provided, expected)` hashes both values to 32-byte SHA-256
+  digests and compares them with `crypto.timingSafeEqual`, so neither content
+  nor length leaks through an early exit.
+- `guardCronExecution()` runs after the route's feature-flag check: previews
+  return `{ ok: true, skipped: "preview_cron_disabled" }` (counter
+  `preview_cron_blocked`) unless `PHASE_PREVIEW_CRON_ENABLED=1`, and a fresh
+  restore marker returns `503` + `Retry-After: 60`.
+
+`cost-budgets` previously trusted any `x-vercel-cron` header and skipped both
+fences; it now gets the same checks as the other routes.
+
+`vercel.json` schedules all five crons. `backup-snapshot` runs daily at 02:45
+UTC, before the 03:15 retention sweep, so the snapshot is taken before any
+sidecar is pruned. Tests: `lib/__tests__/cron-auth.test.ts`.
+
+## 34. Muxed accounts (CAP-27) and SEP-0029 memo-required preflight
+
+`lib/stellar-address.ts` (client-safe, no `node:*` imports) classifies
+addresses:
+
+| Prefix | `kind` | Classic payments | Soroban `Address` |
+| --- | --- | --- | --- |
+| `G...` | `account` | as-is | as-is |
+| `M...` | `muxed` | exact `M...` kept, so the 64-bit `muxedId` reaches Horizon | derived base `G...` |
+| `C...` | `contract` | rejected | as-is |
+
+`parseStellarAddress` returns `{ kind, address, baseAccount, muxedId }`
+(`muxedId` is a decimal string, never a JS number). `comparableStellarAccountG`
+compares identities by base account; `muxedAddressFor(G, id)` encodes one.
+
+Classic payouts (`lib/classic-liq.ts`, used by `POST /api/classic-liq`) run a
+pre-signing preflight:
+
+1. `resolveClassicPaymentDestination` accepts `G...` / `M...` only
+   (`INVALID_DESTINATION`, 400).
+2. `parseClassicPaymentMemo(memo, memoType)` accepts a text memo (≤ 28 UTF-8
+   bytes) or an ID memo (unsigned 64-bit) (`MEMO_INVALID`, 400).
+3. `readClassicWalletStatus` reads the base account from Horizon and sets
+   `memoRequired` when `data["config.memo_required"] === "MQ=="` (SEP-0029).
+4. `assertSep29MemoSatisfied` throws `MEMO_REQUIRED` (422) when the destination
+   requires a memo and neither a memo nor an `M...` id was supplied. This runs
+   before the trustline check, the claim and any signing.
+
+The payment operation uses the exact `M...` destination plus the memo when
+given; identity, compliance screening, claims and the tax ledger use the base
+`G...`. The audit line `[classic-liq] bootstrap payout submitted` records
+`destination`, `baseAccount`, `muxedId` and `memoType`, and the response
+echoes `destination` and `muxedId`.
+
+`/api/faucet` pays through Soroban, whose `Address` has no muxed form, so an
+`M...` input is normalized to its base `G...`.
+
+Errors are typed in `lib/phase-error-taxonomy.ts` (`ClassicDestinationError`,
+`DESTINATION_ERROR_CODES` in the disjoint 2000+ range, reachable through
+`describeAnyPhaseError`). The UI copy is `pickCopy(lang).classicDestination[code]`
+(en/es). Tests: `lib/__tests__/stellar-address.test.ts`,
+`lib/__tests__/classic-liq-sep29.test.ts`.
+
+## 35. Contract invariant and mutation testing
+
+- `explorer-metadata` and `proof-relay` now build on `soroban-sdk` 22 like the
+  other crates (the old `symbol_short!` event names longer than 9 characters
+  did not compile). Event topic strings are unchanged.
+- `explorer-metadata`: `initialize` runs once and requires the admin's auth;
+  only a collection's original creator can rewrite its metadata, and a rewrite
+  clears `verified`.
+- `proof-relay`: `initialize` runs once and requires the admin's auth.
+  Validator sets must be non-empty, duplicate-free and satisfy
+  `1 <= threshold <= len`. `verify_proof(msg_id, approvers)` requires at least
+  `threshold` distinct registered validators, each calling `require_auth`
+  (`InvalidSignature` for a non-validator, `ReplayProtection` for a duplicate);
+  a finalized proof cannot be re-finalized (`AlreadyVerified`).
+- `contracts/proof-relay/tests/cross_contract_invariants.rs` is a multi-contract
+  harness (Stellar Asset Contract → `explorer-metadata` → `proof-relay`) that
+  re-checks conservation of funds, verification-state and proof-finality
+  invariants after every step, plus a seeded 200-step random transfer
+  sequence.
+- `contracts/<crate>/.cargo/mutants.toml` scopes `cargo mutants` to auth,
+  replay-guard, fee-split and bond-slashing functions; see §11.1 for the
+  scheduled workflow.
+- Known gap: `phase-protocol` (missing `PhaseError` / `DataKey` variants) and
+  `mock-token` (missing `TokenError::MintLimitExceeded`) do not compile on
+  `main`. Their mutation jobs and the `phase-protocol` economy invariants
+  (95/5 split, tip fee, endowment vesting, bond slashing) can run once those
+  crates build again.
+

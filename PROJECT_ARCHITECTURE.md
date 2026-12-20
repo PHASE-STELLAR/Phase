@@ -323,3 +323,24 @@ Operational details and the complete flag table are in `docs/FLAGS.md` and
 `docs/FLAGGED_ADAPTERS.md`. Ops kill switch (`PHASE_OPS_KILL_SWITCH`) is also
 static; `npm run drill:kill-switch` is non-destructive and proves distributor
 auto-refill halt plus `faucetPending` mid-poll idempotency.
+
+## 17) Test harness, cron trust boundary and Stellar address model
+
+- **One TS test harness**: `npm test` runs Vitest projects `unit`
+  (`lib/__tests__`) and `integration` (`tests/`, per-file temp
+  `PHASE_SERVER_DATA_DIR` via `tests/setup.ts`) with combined coverage. See
+  `docs/TECHNICAL.md` §11.
+- **Cron trust boundary**: all `/api/cron/*` routes go through
+  `lib/ops/cron-auth.ts` (`authorizeCronRequest` with a constant-time secret
+  comparison, then `guardCronExecution` for the preview and restore fences).
+  `vercel.json` schedules all five crons, including `backup-snapshot`. See
+  `docs/TECHNICAL.md` §33.
+- **Address model**: `lib/stellar-address.ts` distinguishes `G...` / `M...` /
+  `C...`. Classic Horizon payments keep the exact `M...` (and its `muxedId`);
+  only Soroban `Address` and identity keys use the base `G...`. Classic payouts
+  fail before signing with typed `MEMO_REQUIRED` when a SEP-0029
+  `config.memo_required` destination gets neither a memo nor an `M...` id. See
+  `docs/TECHNICAL.md` §34.
+- **Contracts**: all four crates are in the CI matrix; `cargo-mutants` runs
+  weekly against the auth and fee-accounting paths. See `docs/TECHNICAL.md` §35.
+

@@ -4,6 +4,7 @@ import {
   Account,
   Asset,
   BASE_FEE,
+  Memo,
   Networks,
   Operation,
   StrKey,
@@ -12,6 +13,8 @@ import {
 import { DEFAULT_LIQUIDITY_ASSET_CODE } from "@/lib/phase-contract-defaults"
 import { HORIZON_URL } from "@/lib/phase-protocol"
 import { isFeatureEnabled } from "@/lib/feature-flags"
+import { ClassicDestinationError } from "@/lib/phase-error-taxonomy"
+import { parseClassicAccountAddress, type ParsedStellarAddress } from "@/lib/stellar-address"
 
 export type ClassicLiqAsset = {
   code: string
@@ -22,6 +25,8 @@ export type ClassicLiqWalletStatus = {
   accountExists: boolean
   hasTrustline: boolean
   balance: string | null
+  /** SEP-0029: the account rejects incoming payments that carry no memo. */
+  memoRequired: boolean
 }
 
 type HorizonBalance = {
@@ -34,6 +39,8 @@ type HorizonBalance = {
 type HorizonAccountResponse = {
   sequence?: string
   balances?: HorizonBalance[]
+  /** Account data entries, base64-encoded values. */
+  data?: Record<string, string>
 }
 
 /** Cuerpo JSON de `GET /accounts/:id` en Horizon testnet (secuencia + balances). */
@@ -49,10 +56,11 @@ export function nativeXlmBalanceFromHorizonAccount(data: TestnetHorizonAccountJs
  * Una sola lectura de cuenta antes de armar changeTrust + firmar (menos awaits → mejor para Albedo, xBull, etc.).
  */
 export async function fetchTestnetHorizonAccountJson(walletAddress: string): Promise<TestnetHorizonAccountJson> {
-  if (!StrKey.isValidEd25519PublicKey(walletAddress)) {
+  const parsed = parseClassicAccountAddress(walletAddress)
+  if (!parsed) {
     throw new Error("Invalid wallet address.")
   }
-  const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(walletAddress)}`, {
+  const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(parsed.baseAccount)}`, {
     headers: { Accept: "application/json" },
     cache: "no-store",
   })
@@ -192,15 +200,16 @@ export async function readClassicWalletStatus(
   walletAddress: string,
   asset: ClassicLiqAsset,
 ): Promise<ClassicLiqWalletStatus> {
-  if (!StrKey.isValidEd25519PublicKey(walletAddress)) {
-    return { accountExists: false, hasTrustline: false, balance: null }
+  const parsed = parseClassicAccountAddress(walletAddress)
+  if (!parsed) {
+    return { accountExists: false, hasTrustline: false, balance: null, memoRequired: false }
   }
-  const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(walletAddress)}`, {
+  const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(parsed.baseAccount)}`, {
     headers: { Accept: "application/json" },
     cache: "no-store",
   })
   if (res.status === 404) {
-    return { accountExists: false, hasTrustline: false, balance: null }
+    return { accountExists: false, hasTrustline: false, balance: null, memoRequired: false }
   }
   if (!res.ok) {
     throw new Error(`Horizon account lookup failed (${res.status})`)
@@ -214,6 +223,7 @@ export async function readClassicWalletStatus(
     accountExists: true,
     hasTrustline: Boolean(line),
     balance: typeof line?.balance === "string" ? line.balance : null,
+    memoRequired: horizonAccountRequiresMemo(data),
   }
 }
 
@@ -221,10 +231,11 @@ export async function readClassicWalletStatus(
  * Read native XLM balance from Horizon
  */
 export async function readNativeXlmBalance(walletAddress: string): Promise<number | null> {
-  if (!StrKey.isValidEd25519PublicKey(walletAddress)) {
+  const parsed = parseClassicAccountAddress(walletAddress)
+  if (!parsed) {
     return null
   }
-  const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(walletAddress)}`, {
+  const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(parsed.baseAccount)}`, {
     headers: { Accept: "application/json" },
     cache: "no-store",
   })
@@ -233,6 +244,82 @@ export async function readNativeXlmBalance(walletAddress: string): Promise<numbe
   }
   const data = (await res.json()) as HorizonAccountResponse
   return nativeXlmBalanceFromHorizonAccount(data)
+}
+
+// ─── CAP-27 / SEP-0029: Classic payment destination preflight ───────────────
+// Custodial destinations (exchanges, anchors) either hand out `M...` muxed
+// addresses or set `config.memo_required` so a memo-less payment is rejected
+// instead of landing unattributed in an omnibus account. Every Classic payout,
+// refund or withdrawal runs this check before anything is signed.
+
+/** SEP-0029 account data key. */
+export const SEP29_MEMO_REQUIRED_DATA_KEY = "config.memo_required"
+/** Horizon returns data values base64-encoded: `"1"` → `"MQ=="`. */
+export const SEP29_MEMO_REQUIRED_VALUE = "MQ=="
+
+export function horizonAccountRequiresMemo(account: Pick<TestnetHorizonAccountJson, "data">): boolean {
+  return account.data?.[SEP29_MEMO_REQUIRED_DATA_KEY] === SEP29_MEMO_REQUIRED_VALUE
+}
+
+export type ClassicPaymentMemo = { type: "text"; value: string } | { type: "id"; value: string }
+
+const MEMO_TEXT_MAX_BYTES = 28
+const UINT64_MAX = 0xffffffffffffffffn
+
+/**
+ * Parse a caller-supplied destination memo. Empty → `null`. `memoType: "id"`
+ * must be an unsigned 64-bit integer; text memos are capped at 28 UTF-8 bytes.
+ */
+export function parseClassicPaymentMemo(memo: unknown, memoType: unknown = "text"): ClassicPaymentMemo | null {
+  if (memo == null) return null
+  if (typeof memo !== "string") throw new ClassicDestinationError("MEMO_INVALID", "Memo must be a string.")
+  const value = memo.trim()
+  if (!value) return null
+  if (memoType === "id") {
+    if (!/^\d{1,20}$/.test(value) || BigInt(value) > UINT64_MAX) {
+      throw new ClassicDestinationError("MEMO_INVALID", "Memo ID must be an unsigned 64-bit integer.")
+    }
+    return { type: "id", value: BigInt(value).toString() }
+  }
+  if (memoType !== "text") throw new ClassicDestinationError("MEMO_INVALID", "memoType must be \"text\" or \"id\".")
+  if (new TextEncoder().encode(value).length > MEMO_TEXT_MAX_BYTES) {
+    throw new ClassicDestinationError("MEMO_INVALID", `Memo text must be at most ${MEMO_TEXT_MAX_BYTES} bytes.`)
+  }
+  return { type: "text", value }
+}
+
+export function toStellarMemo(memo: ClassicPaymentMemo): Memo {
+  return memo.type === "id" ? Memo.id(memo.value) : Memo.text(memo.value)
+}
+
+export type ClassicPaymentDestination = Exclude<ParsedStellarAddress, { kind: "contract" }>
+
+/** `G...` / `M...` destination or a typed `INVALID_DESTINATION` error. */
+export function resolveClassicPaymentDestination(raw: unknown): ClassicPaymentDestination {
+  const parsed = typeof raw === "string" ? parseClassicAccountAddress(raw) : null
+  if (!parsed) {
+    throw new ClassicDestinationError(
+      "INVALID_DESTINATION",
+      "Destination must be a Stellar account (G...) or muxed account (M...).",
+    )
+  }
+  return parsed
+}
+
+/**
+ * Fail fast, before signing, when a SEP-0029 `memo_required` account would
+ * receive a payment carrying neither a memo nor a muxed `M...` id.
+ */
+export function assertSep29MemoSatisfied(
+  destination: ClassicPaymentDestination,
+  memoRequired: boolean,
+  memo: ClassicPaymentMemo | null,
+): void {
+  if (!memoRequired || memo || destination.kind === "muxed") return
+  throw new ClassicDestinationError(
+    "MEMO_REQUIRED",
+    "Destination account requires a memo (SEP-0029). Provide a memo or a muxed M... address.",
+  )
 }
 
 export async function buildClassicTrustlineTransactionXdr(

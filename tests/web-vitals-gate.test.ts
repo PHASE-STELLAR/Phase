@@ -1,9 +1,9 @@
 /**
  * phase-213 acceptance check — the CI gate must block a deliberate regression.
- * Run with: npx tsx tests/web-vitals-gate.test.ts
+ * Run with: npx vitest run tests/web-vitals-gate.test.ts
  * (npm test only picks up lib/__tests__ via vitest.config.ts)
  */
-import { describe, it } from "node:test"
+import { describe, it } from "vitest"
 import * as assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import path from "node:path"

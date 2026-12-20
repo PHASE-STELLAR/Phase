@@ -27,7 +27,17 @@ contracts/
 │   ├── Cargo.toml
 │   └── src/
 │       └── lib.rs
+├── explorer-metadata/  # Metadatos verificados de colecciones (explorer)
+├── proof-relay/        # Finalización de pruebas cross-chain por umbral de validadores
+│   └── tests/cross_contract_invariants.rs  # Harness multi-contrato (SAC → explorer → relay)
 └── README.md          # Este archivo
+```
+
+Cada crate tiene `.cargo/mutants.toml`. Pruebas de mutación locales:
+
+```bash
+cargo install cargo-mutants --locked --version 27.1.0
+cd contracts/proof-relay && cargo mutants
 ```
 
 ## Requisitos Previos

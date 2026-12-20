@@ -1,13 +1,5 @@
+import { describe, it, vi } from "vitest"
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
-import { tmpdir } from "node:os"
-import path from "node:path"
-
-const scratch = mkdtempSync(path.join(tmpdir(), "phase-agent-mm-test-"))
-process.env.PHASE_DATA_DIR = scratch
-process.env.PHASE_DATA_ROOT = scratch
-process.env.NEXT_PUBLIC_FEATURE_PHASE_151 = "1"
-process.env.FEATURE_PHASE_151 = "1"
 
 import {
   calculateAgentQuotes,
@@ -16,6 +8,15 @@ import {
   cancelAgentQuote,
 } from "@/lib/agent-market-maker"
 import { getSecurityCounter, resetSecurityCounters } from "@/lib/security-counters"
+
+const { scratch } = vi.hoisted(() => {
+  const scratch = process.env.PHASE_SERVER_DATA_DIR as string
+  process.env.PHASE_DATA_DIR = scratch
+  process.env.PHASE_DATA_ROOT = scratch
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_151 = "1"
+  process.env.FEATURE_PHASE_151 = "1"
+  return { scratch }
+})
 
 const AGENT_WALLET = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"
 
@@ -78,5 +79,7 @@ function testPublishAndCancelQuote() {
   assert.ok(getSecurityCounter("agent_inventory_limit_breaches") >= 1)
 }
 
-testQuoteFormulas()
-testPublishAndCancelQuote()
+describe("agent-market-maker", () => {
+  it("quote formulas", testQuoteFormulas)
+  it("publish and cancel quote", testPublishAndCancelQuote)
+})

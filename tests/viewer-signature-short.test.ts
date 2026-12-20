@@ -1,7 +1,7 @@
 /**
  * viewerSignatureShort — unit tests (issue #626)
  *
- * Run: npx tsx tests/viewer-signature-short.test.ts
+ * Run: npx vitest run tests/viewer-signature-short.test.ts
  *
  * Tests that the digest is:
  *   - stable across repeated calls with the same input
@@ -12,6 +12,7 @@
  *   - matched against known fixed vectors so a refactor cannot silently change
  *     live display values
  */
+import { describe, it } from "vitest"
 import assert from "node:assert/strict"
 import { viewerSignatureShort } from "@/lib/viewer-signature"
 
@@ -101,32 +102,12 @@ function testLeadingTrailingWhitespaceStripped() {
   assert.equal(clean, padded, "surrounding whitespace must be stripped before hashing")
 }
 
-async function main() {
-  testOutputShape()
-  console.log("✓ output is exactly 6 uppercase hex characters")
-
-  testKnownVectors()
-  console.log(`✓ known vectors: ${WALLET_A.slice(0, 8)}… → ${VECTOR_A}, ${WALLET_B.slice(0, 8)}… → ${VECTOR_B}`)
-
-  testStabilityAcrossCallsForSameInput()
-  console.log("✓ digest is stable across repeated calls")
-
-  testDistinctWalletsProduceDistinctDigests()
-  console.log("✓ distinct wallets produce distinct digests")
-
-  testCaseInsensitiveInput()
-  console.log("✓ input is normalised to uppercase before hashing")
-
-  testNullUndefinedEmptyReturnEmpty()
-  console.log('✓ null / undefined / empty → ""')
-
-  testLeadingTrailingWhitespaceStripped()
-  console.log("✓ leading/trailing whitespace is stripped")
-
-  console.log("\nAll viewerSignatureShort tests passed.")
-}
-
-main().catch((err) => {
-  console.error(err)
-  process.exit(1)
+describe("viewerSignatureShort", () => {
+  it("output is exactly 6 uppercase hex characters", testOutputShape)
+  it("matches known vectors", testKnownVectors)
+  it("is stable across repeated calls", testStabilityAcrossCallsForSameInput)
+  it("distinct wallets produce distinct digests", testDistinctWalletsProduceDistinctDigests)
+  it("normalises input to uppercase before hashing", testCaseInsensitiveInput)
+  it("null / undefined / empty return an empty string", testNullUndefinedEmptyReturnEmpty)
+  it("strips leading and trailing whitespace", testLeadingTrailingWhitespaceStripped)
 })

@@ -13,6 +13,7 @@ import {
   expectedClassicPhaserLiqSorobanContractId,
   readClassicWalletStatus,
 } from "@/lib/classic-liq"
+import { parseClassicAccountAddress } from "@/lib/stellar-address"
 import { validateFaucetIssuerConfig } from "@/lib/env-validation"
 import { warnPhaserLiqSacMismatchOnce } from "@/lib/phaser-liq-sac-warn"
 import { resolvePhaserLiqClassicAsset, summarizeSorobanFailedMint } from "@/lib/stellar"
@@ -23,7 +24,6 @@ import {
   Keypair,
   nativeToScVal,
   rpc,
-  StrKey,
   TransactionBuilder,
 } from "@stellar/stellar-sdk"
 import {
@@ -386,8 +386,10 @@ async function buildWalletStatus(wallet: string | null, claims: FaucetClaims) {
 
 /** Cliente puede comprobar disponibilidad y estado por wallet (sin filtrar secretos). */
 export async function GET(req: NextRequest) {
-  const wallet = req.nextUrl.searchParams.get("walletAddress")?.trim() ?? null
-  if (wallet && !StrKey.isValidEd25519PublicKey(wallet)) {
+  const rawWallet = req.nextUrl.searchParams.get("walletAddress")?.trim() || null
+  // Soroban `Address` has no muxed form: an M... resolves to its base G...
+  const wallet = rawWallet ? parseClassicAccountAddress(rawWallet)?.baseAccount ?? null : null
+  if (rawWallet && !wallet) {
     return NextResponse.json({ error: "walletAddress inválida." }, { status: 400 })
   }
   const claims = await readClaims()
@@ -583,10 +585,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "JSON inválido." }, { status: 400 })
   }
 
-  const userAddress = (body.walletAddress ?? body.userAddress)?.trim()
-  if (!userAddress || !StrKey.isValidEd25519PublicKey(userAddress)) {
+  // Soroban `Address` has no muxed form: an M... resolves to its base G...
+  const userAddress = parseClassicAccountAddress(body.walletAddress ?? body.userAddress)?.baseAccount
+  if (!userAddress) {
     return NextResponse.json(
-      { error: "walletAddress (o userAddress) debe ser una cuenta Stellar G válida." },
+      { error: "walletAddress (o userAddress) debe ser una cuenta Stellar G (o M muxed) válida." },
       { status: 400 },
     )
   }

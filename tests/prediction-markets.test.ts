@@ -1,14 +1,5 @@
+import { describe, it, vi } from "vitest"
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
-import { tmpdir } from "node:os"
-import path from "node:path"
-
-const scratch = mkdtempSync(path.join(tmpdir(), "phase-pred-test-"))
-process.env.PHASE_DATA_DIR = scratch
-process.env.PHASE_DATA_ROOT = scratch
-process.env.PHASE_SERVER_DATA_DIR = scratch
-process.env.NEXT_PUBLIC_FEATURE_PHASE_149 = "1"
-process.env.FEATURE_PHASE_149 = "1"
 
 import {
   createPredictionMarket,
@@ -24,6 +15,15 @@ import {
   verifyPredictionResolutionLog,
 } from "@/lib/prediction-markets"
 import { getSecurityCounter, resetSecurityCounters } from "@/lib/security-counters"
+
+const { scratch } = vi.hoisted(() => {
+  const scratch = process.env.PHASE_SERVER_DATA_DIR as string
+  process.env.PHASE_DATA_DIR = scratch
+  process.env.PHASE_DATA_ROOT = scratch
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_149 = "1"
+  process.env.FEATURE_PHASE_149 = "1"
+  return { scratch }
+})
 
 const ALICE = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"
 const BOB = "GC3C4AKRBQLHOJ45U4XGNCESAMCRAFODXKCEOG7TFAXK5RZWCR4GWRPFP"
@@ -77,8 +77,6 @@ function testMarketLifecycle() {
   assert.match(bobClaim.error ?? "", /losing outcome/i)
 }
 
-testMarketLifecycle()
-
 function testDisputedResolutionStateMachine() {
   process.env.NEXT_PUBLIC_FEATURE_PHASE_197 = "1"
   process.env.FEATURE_PHASE_197 = "1"
@@ -110,4 +108,7 @@ function testDisputedResolutionStateMachine() {
   assert.equal(verifyPredictionResolutionLog(market.id), true)
 }
 
-testDisputedResolutionStateMachine()
+describe("prediction-markets", () => {
+  it("market lifecycle", testMarketLifecycle)
+  it("disputed resolution state machine", testDisputedResolutionStateMachine)
+})

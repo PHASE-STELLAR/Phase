@@ -188,7 +188,7 @@ export const MCP_ERROR_TAXONOMY: Record<number, PhaseErrorDescriptor> = Object.f
 
 /** Look up a code from the contract, transport or MCP taxonomy. */
 export function describeAnyPhaseError(code: number): PhaseErrorDescriptor | null {
-  return PHASE_ERROR_TAXONOMY[code] ?? TRANSPORT_ERROR_TAXONOMY[code] ?? MCP_ERROR_TAXONOMY[code] ?? null
+  return PHASE_ERROR_TAXONOMY[code] ?? TRANSPORT_ERROR_TAXONOMY[code] ?? MCP_ERROR_TAXONOMY[code] ?? DESTINATION_ERROR_TAXONOMY[code] ?? null
 }
 
 export function isPhase214Enabled(): boolean {
@@ -197,4 +197,52 @@ export function isPhase214Enabled(): boolean {
 
 export function phase214RollbackNote(): string {
   return "Rollback phase-214: unset NEXT_PUBLIC_FEATURE_PHASE_214 / FEATURE_PHASE_214 or set 0/false and restart. Callers fall back to lib/phase-host-error.ts string helpers; no persisted state."
+}
+
+// ─── Classic payment destination errors (CAP-27 / SEP-0029) ──────────────────
+//
+// Disjoint 2000+ range. Raised pre-signing, so they are never retryable as-is:
+// the caller must supply a memo or a muxed `M...` destination first.
+
+export const DESTINATION_ERROR_CODES = {
+  INVALID_DESTINATION: 2001,
+  MEMO_REQUIRED: 2002,
+  MEMO_INVALID: 2003,
+} as const
+
+export type DestinationErrorName = keyof typeof DESTINATION_ERROR_CODES
+
+const DESTINATION_DISCRIMINANTS: Record<number, string> = {
+  [DESTINATION_ERROR_CODES.INVALID_DESTINATION]: "DestinationInvalid",
+  [DESTINATION_ERROR_CODES.MEMO_REQUIRED]: "DestinationMemoRequired",
+  [DESTINATION_ERROR_CODES.MEMO_INVALID]: "DestinationMemoInvalid",
+}
+
+export const DESTINATION_ERROR_TAXONOMY: Record<number, PhaseErrorDescriptor> = Object.fromEntries(
+  Object.entries(DESTINATION_DISCRIMINANTS).map(([code, discriminant]) => [
+    Number(code),
+    {
+      code: Number(code),
+      discriminant,
+      retryable: false,
+      userMessageKey: userMessageKey(discriminant),
+    } satisfies PhaseErrorDescriptor,
+  ]),
+)
+
+export function describeDestinationError(name: DestinationErrorName): PhaseErrorDescriptor {
+  return DESTINATION_ERROR_TAXONOMY[DESTINATION_ERROR_CODES[name]]!
+}
+
+/** Typed pre-signing failure for a Classic payout / refund / withdrawal destination. */
+export class ClassicDestinationError extends Error {
+  readonly code: DestinationErrorName
+  readonly descriptor: PhaseErrorDescriptor
+
+  constructor(code: DestinationErrorName, message: string) {
+    super(message)
+    this.name = "ClassicDestinationError"
+    this.code = code
+    this.descriptor = describeDestinationError(code)
+  }
 }

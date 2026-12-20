@@ -1,6 +1,7 @@
+import { describe, it } from "vitest"
 /**
  * Churn detection and winback experiment evaluation (Spike 689 / phase-143) — tests
- * Run: npx tsx tests/churn-winback.test.ts
+ * Run: npx vitest run tests/churn-winback.test.ts
  */
 import assert from "node:assert/strict";
 import {
@@ -112,21 +113,10 @@ async function testFullCampaignEvaluation() {
   assert.ok(typeof eligibleEval.eligible === "boolean");
 }
 
-async function main() {
-  testDormancyClassification();
-  console.log("✓ classifyWalletDormancy assigns correct tiers");
-  testCohortAssignmentDeterminism();
-  console.log("✓ assignExperimentCohort is deterministic per wallet");
-  testFatigueCapEnforcement();
-  console.log("✓ checkFatigueCap prevents re-contacting within 7 days");
-  testWinbackHookPersonalization();
-  console.log("✓ determineWinbackHook selects activity-grounded hook");
-  await testFullCampaignEvaluation();
-  console.log("✓ evaluateWinbackCampaign orchestrates eligibility correctly");
-  console.log("\nAll churn-winback tests passed.");
-}
-
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+describe("churn-winback", () => {
+  it("dormancy classification", testDormancyClassification)
+  it("cohort assignment determinism", testCohortAssignmentDeterminism)
+  it("fatigue cap enforcement", testFatigueCapEnforcement)
+  it("winback hook personalization", testWinbackHookPersonalization)
+  it("full campaign evaluation", testFullCampaignEvaluation)
+})

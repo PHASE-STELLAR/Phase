@@ -1,14 +1,10 @@
+import { describe, it, afterAll, vi } from "vitest"
 /**
  * Gauge voting for emission budget allocation (Spike 691 / phase-145) — tests
- * Run: npx tsx tests/gauge-voting.test.ts
+ * Run: npx vitest run tests/gauge-voting.test.ts
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-
-const scratch = mkdtempSync(path.join(tmpdir(), "phase-gauge-test-"));
-process.env.PHASE_SERVER_DATA_DIR = scratch;
+import { rmSync } from "node:fs";
 
 import { resetDbForTests } from "@/lib/sqlite-db";
 import { createOrUpdateVeLock } from "@/lib/ve-phaselq";
@@ -21,6 +17,11 @@ import {
   getGaugeEpochId,
 } from "@/lib/gauge-voting";
 import { getSecurityCounter, resetSecurityCounters } from "@/lib/security-counters";
+
+const { scratch } = vi.hoisted(() => {
+  const scratch = process.env.PHASE_SERVER_DATA_DIR as string
+  return { scratch }
+})
 
 const ALICE = "GALICE6GCKMY3US5PAB6UZLKIGAHWKXX2GAKJWOF2M6JBQ2DGBA58";
 const BOB = "GBOBHIL2CI3WHZKYYXY5UYSZES3IQNB54GQMVWHTFXNAXN3C5GKQCVX";
@@ -127,22 +128,14 @@ function testVoteReplacementInSameEpoch() {
   assert.equal(updated[0].collectionId, 2);
 }
 
-async function main() {
-  testVoteWithoutVeWeightIsRejected();
-  console.log("✓ castGaugeVote rejects votes without active ve-weight");
-  testVoteExceeding100PercentIsRejected();
-  console.log("✓ castGaugeVote validates vote percentage totals <= 100%");
-  testVotingAndEmissionDistribution();
-  console.log("✓ castGaugeVote and distributeEpochEmissions apportion budget pro-rata");
-  testVoteReplacementInSameEpoch();
-  console.log("✓ casting new votes in the same epoch atomically replaces previous ballot");
+describe("gauge-voting", () => {
+  it("vote without ve weight is rejected", testVoteWithoutVeWeightIsRejected)
+  it("vote exceeding100 percent is rejected", testVoteExceeding100PercentIsRejected)
+  it("voting and emission distribution", testVotingAndEmissionDistribution)
+  it("vote replacement in same epoch", testVoteReplacementInSameEpoch)
 
-  resetDbForTests();
-  rmSync(scratch, { recursive: true, force: true });
-  console.log("\nAll gauge-voting tests passed.");
-}
-
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+  afterAll(async () => {
+    resetDbForTests();
+    rmSync(scratch, { recursive: true, force: true });
+  })
+})
