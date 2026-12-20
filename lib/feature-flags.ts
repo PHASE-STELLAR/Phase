@@ -167,8 +167,9 @@ import { incSecurityCounter } from "@/lib/security-counters"
  *   rejection (issue #725)
  * - phase-268: edge runtime hardening — edge-safe helpers and a degraded in-memory
  *   fallback for file-backed stores on edge (issue #726)
+ * - phase-290: wallet resilience + trustline unification + faucet bootstrap (spike 537 / issue #401)
  *
- * phase-182/220/221/265/266/267/268/280/281/282/286/287/288/289 are default off. Rollback: unset the env keys and restart.
+ * phase-182/220/221/265/266/267/268/280/281/282/286/287/288/289/290 are default off. Rollback: unset the env keys and restart.
  */
 
 export type PhaseFeatureFlag =
@@ -289,6 +290,7 @@ export type PhaseFeatureFlag =
   | "phase-266"
   | "phase-267"
   | "phase-268"
+  | "phase-290"
   | "phase-282"
   | "phase-262"
   | "phase-263"
@@ -450,6 +452,7 @@ const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
   "phase-266": ["NEXT_PUBLIC_FEATURE_PHASE_266", "FEATURE_PHASE_266"],
   "phase-267": ["NEXT_PUBLIC_FEATURE_PHASE_267", "FEATURE_PHASE_267"],
   "phase-268": ["NEXT_PUBLIC_FEATURE_PHASE_268", "FEATURE_PHASE_268"],
+  "phase-290": ["NEXT_PUBLIC_FEATURE_PHASE_290", "FEATURE_PHASE_290"],
   "phase-262": ["NEXT_PUBLIC_FEATURE_PHASE_262", "FEATURE_PHASE_262"],
   "phase-263": ["NEXT_PUBLIC_FEATURE_PHASE_263", "FEATURE_PHASE_263"],
   "phase-264": ["NEXT_PUBLIC_FEATURE_PHASE_264", "FEATURE_PHASE_264"],
@@ -601,6 +604,7 @@ export const ALL_FEATURE_FLAGS: readonly PhaseFeatureFlag[] = [
   "phase-266",
   "phase-267",
   "phase-268",
+  "phase-290",
   "phase-262",
   "phase-263",
   "phase-264",
@@ -786,6 +790,7 @@ export function getEnabledFeatureFlags(): PhaseFeatureFlag[] {
     "phase-266",
     "phase-267",
     "phase-268",
+    "phase-290",
     "phase-209",
     "phase-210",
     "phase-211",
