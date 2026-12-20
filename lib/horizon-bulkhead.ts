@@ -105,6 +105,37 @@ export async function withHorizonBulkhead<T>(
   }
 }
 
+/** Spike 557 (phase-181): Retry-After-aware backoff for Horizon 429/503 responses. */
+export type HorizonBackoffOptions = {
+  partition?: HorizonBulkheadPartition
+  maxRetries?: number
+}
+
+export async function withHorizonBackoff<T>(
+  operation: () => Promise<T>,
+  options: HorizonBackoffOptions = {},
+): Promise<T> {
+  const maxRetries = options.maxRetries ?? 3
+  let attempt = 0
+  while (true) {
+    try {
+      return await withHorizonBulkhead(operation, { partition: options.partition })
+    } catch (error) {
+      attempt += 1
+      const status = statusOf(error)
+      if ((status === 429 || status === 503) && attempt <= maxRetries) {
+        const retryAfter =
+          (error as { response?: { headers?: { get?: (k: string) => string | null } } })
+            ?.response?.headers?.get?.("Retry-After")
+        const delayMs = retryAfter ? parseFloat(retryAfter) * 1000 : Math.min(1000 * 2 ** attempt, 30_000)
+        await new Promise((resolve) => setTimeout(resolve, delayMs))
+        continue
+      }
+      throw error
+    }
+  }
+}
+
 // ── Spike 672: admission note — timed-drop bursts reuse withHorizonBulkhead (limit 5)
 // so thundering-herd mint traffic queues instead of saturating Horizon. No limit change.
 export function spikeBulkheadNote(): string {
