@@ -32,7 +32,10 @@ export function AvatarPicker({ open, items, selectedTokenId, saving, chooseText,
         {items.map((nft) => {
           const selected = selectedTokenId === nft.tokenId
           return <button key={nft.tokenId} type="button" onClick={() => onSelect(nft.tokenId)} disabled={saving} className={`aspect-square overflow-hidden border-2 transition-colors ${selected ? "border-[#7c3aed]" : "border-zinc-800 hover:border-violet-700/50"}`}>
-            {nft.image ? <img src={nft.image} alt={nft.name} className="h-full w-full object-cover" /> : <div className="h-full w-full flex items-center justify-center bg-zinc-900"><span className="font-mono text-[8px] text-zinc-700">#{nft.tokenId}</span></div>}
+            {nft.image ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={nft.image} alt={nft.name} className="h-full w-full object-cover" />
+            ) : <div className="h-full w-full flex items-center justify-center bg-zinc-900"><span className="font-mono text-[8px] text-zinc-700">#{nft.tokenId}</span></div>}
           </button>
         })}
       </div>
