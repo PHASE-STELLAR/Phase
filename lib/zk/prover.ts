@@ -1,0 +1,103 @@
+export type Groth16ProofJson = {
+  pi_a: string[]
+  pi_b: string[][]
+  pi_c: string[]
+  protocol: "groth16"
+  curve: "bn128"
+}
+
+export interface BrowserGroth16Prover {
+  fullProve(
+    input: Record<string, string | string[] | string[][]>,
+    wasmUrl: string,
+    provingKeyUrl: string,
+  ): Promise<{ proof: Groth16ProofJson; publicSignals: string[] }>
+}
+
+export type AllowlistWitness = {
+  collectionId: bigint
+  claimantHash: bigint
+  secret: bigint
+  siblings: bigint[]
+  pathIndices: number[]
+}
+
+export type AuctionBidWitness = {
+  bid: bigint
+  salt: bigint
+  bidderHash: bigint
+  commitment: bigint
+  collateral: bigint
+  active: 0 | 1
+}
+
+export function buildAllowlistWitness(input: AllowlistWitness): Record<string, string | string[]> {
+  if (input.siblings.length !== 20 || input.pathIndices.length !== 20) {
+    throw new Error("Allowlist witness must contain exactly 20 Merkle levels.")
+  }
+  return {
+    collectionId: input.collectionId.toString(),
+    claimantHash: input.claimantHash.toString(),
+    secret: input.secret.toString(),
+    siblings: input.siblings.map(String),
+    pathIndices: input.pathIndices.map(String),
+  }
+}
+
+export async function provePrivateAllowlist(
+  prover: BrowserGroth16Prover,
+  witness: AllowlistWitness,
+  circuitWasmUrl: string,
+  provingKeyUrl: string,
+) {
+  return prover.fullProve(
+    buildAllowlistWitness(witness),
+    circuitWasmUrl,
+    provingKeyUrl,
+  )
+}
+
+export function buildAuctionWitness(input: {
+  auctionId: bigint
+  winnerIndex: number
+  winnerBid: bigint
+  winnerHash: bigint
+  bids: AuctionBidWitness[]
+}): Record<string, string | string[]> {
+  if (input.bids.length < 1 || input.bids.length > 16) {
+    throw new Error("Auction witness must contain between 1 and 16 bids.")
+  }
+  if (!Number.isInteger(input.winnerIndex) || input.winnerIndex < 0 || input.winnerIndex >= input.bids.length) {
+    throw new Error("Winner index is outside the committed bid set.")
+  }
+  const padded = [...input.bids]
+  while (padded.length < 16) {
+    padded.push({ bid: 0n, salt: 0n, bidderHash: 0n, commitment: 0n, collateral: 0n, active: 0 })
+  }
+  return {
+    auctionId: input.auctionId.toString(),
+    bidCount: input.bids.length.toString(),
+    winnerIndex: input.winnerIndex.toString(),
+    winnerBid: input.winnerBid.toString(),
+    winnerHash: input.winnerHash.toString(),
+    bids: padded.map((bid) => bid.bid.toString()),
+    salts: padded.map((bid) => bid.salt.toString()),
+    bidderHashes: padded.map((bid) => bid.bidderHash.toString()),
+    commitments: padded.map((bid) => bid.commitment.toString()),
+    collateral: padded.map((bid) => bid.collateral.toString()),
+    active: padded.map((bid) => bid.active.toString()),
+  }
+}
+
+export async function proveSealedAuction(
+  prover: BrowserGroth16Prover,
+  witness: Parameters<typeof buildAuctionWitness>[0],
+  circuitWasmUrl: string,
+  provingKeyUrl: string,
+) {
+  return prover.fullProve(
+    buildAuctionWitness(witness),
+    circuitWasmUrl,
+    provingKeyUrl,
+  )
+}
