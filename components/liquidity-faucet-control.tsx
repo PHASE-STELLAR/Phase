@@ -1,33 +1,21 @@
 "use client"
 
-import { albedoImplicitTxAllowed, isAlbedoSelectedInKit } from "@/lib/albedo-intent-client"
-import { isXBullSelected } from "@/lib/xbull-adapter"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback } from "react"
 import { FaucetHelpModal } from "@/components/faucet/help-modal"
 import { useFaucetRewards } from "@/hooks/use-faucet-rewards"
-import type { Props, RewardType, RewardFlowPhase, FaucetStatusResponse, ClassicLiqApiWallet } from "@/components/faucet/types"
-import { isHardwareWalletSelected, signTransaction } from "@/lib/stellar-wallet-kit"
+import type { Props, RewardType, RewardState } from "@/components/faucet/types"
 
-import { toast } from "sonner"
 import { useLang } from "@/components/lang-context"
 import { TokenIcon } from "@/components/token-icon"
 import {
   buildClassicTrustlineTransactionXdr,
   parseSignedTxXdr,
 } from "@/lib/classic-liq"
-import { humanizePhaseError } from "@/lib/phase-error-presentation"
 import { pickCopy } from "@/lib/phase-copy"
-import { comparableStellarAccountG } from "@/lib/stellar-address"
-import {
-  formatLiq,
-  getPublicClassicLiqIssuerG,
-  isPhaseUnauthorizedError,
-  NETWORK_PASSPHRASE,
-  stellarExpertTestnetContractUrl,
-} from "@/lib/phase-protocol"
-import { playTacticalUiClick } from "@/lib/tactical-ui-click"
+import { formatLiq, getPublicClassicLiqIssuerG, stellarExpertTestnetContractUrl } from "@/lib/phase-protocol"
 import { cn } from "@/lib/utils"
-import { albedoRetiredSignMessage, isAlbedoRetired } from "@/lib/albedo-sunset"
+import { comparableStellarAccountG } from "@/lib/stellar-address"
+import { pickCopy } from "@/lib/phase-copy"
 import { ExplorerEnrichmentPanel } from "@/components/explorer-enrichment-panel"
 
 
@@ -46,6 +34,7 @@ export function LiquidityFaucetControl({
   omitFreighterNftBlock = false,
 }: Props) {
   const { lang } = useLang()
+  const ch = pickCopy(lang).chamber
   const {
     status, lastTxHash, loading, loadingReward, rewardFlowPhase,
     helpOpen, setHelpOpen, missionsOpen, setMissionsOpen, nftCollectBusy,
