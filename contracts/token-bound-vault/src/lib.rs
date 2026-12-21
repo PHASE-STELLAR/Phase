@@ -2,11 +2,13 @@
 
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, vec, Address, Bytes,
-    BytesN, ContractExecutable, Env, IntoVal, Symbol, Val, Vec,
+    BytesN, ContractContext, Env, IntoVal, InvokerContractAuthEntry, Symbol,
+    SubContractInvocation, Val, Vec,
 };
 
 const TTL_THRESHOLD: u32 = 1_000;
 const TTL_EXTEND_TO: u32 = 10_000;
+const LONG_TTL_EXTEND_TO: u32 = 6_000_000;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -63,14 +65,16 @@ impl TokenBoundVaultFactory {
             .ok_or(VaultError::NotInitialized)?;
         let key = FactoryKey::Vault(nft_contract.clone(), token_id);
         if let Some(existing) = env.storage().persistent().get::<FactoryKey, Address>(&key) {
-            env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+            env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, LONG_TTL_EXTEND_TO);
+            env.deployer().extend_ttl(existing.clone(), TTL_THRESHOLD, LONG_TTL_EXTEND_TO);
             return Ok(existing);
         }
         let salt = vault_salt(&env, &nft_contract, token_id);
         let address = env.deployer().with_current_contract(salt)
             .deploy_v2(wasm_hash, (nft_contract, token_id));
         env.storage().persistent().set(&key, &address);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, LONG_TTL_EXTEND_TO);
+        env.deployer().extend_ttl(address.clone(), TTL_THRESHOLD, LONG_TTL_EXTEND_TO);
         env.events().publish((symbol_short!("vault_new"),), address.clone());
         Ok(address)
     }
@@ -94,6 +98,7 @@ impl TokenBoundVault {
     }
 
     pub fn nft_binding(env: Env) -> (Address, u64) {
+        extend_vault_ttl(&env);
         let nft: Address = env.storage().instance().get(&VaultKey::NftContract).unwrap();
         let token_id: u64 = env.storage().instance().get(&VaultKey::TokenId).unwrap();
         (nft, token_id)
@@ -102,6 +107,7 @@ impl TokenBoundVault {
     /// Execute an arbitrary contract call as the NFT's current owner.
     /// Reentrancy and custody-cycle checks happen before forwarding the call.
     pub fn execute(env: Env, target: Address, function: Symbol, args: Vec<Val>) -> Result<Val, VaultError> {
+        extend_vault_ttl(&env);
         if target == env.current_contract_address() {
             return Err(VaultError::InvalidTarget);
         }
@@ -125,6 +131,17 @@ impl TokenBoundVault {
         owner.require_auth();
 
         env.storage().instance().set(&VaultKey::Executing, &true);
+        env.authorize_as_current_contract(vec![
+            &env,
+            InvokerContractAuthEntry::Contract(SubContractInvocation {
+                context: ContractContext {
+                    contract: target.clone(),
+                    fn_name: function.clone(),
+                    args: args.clone(),
+                },
+                sub_invocations: Vec::new(&env),
+            }),
+        ]);
         let result: Val = env.invoke_contract(&target, &function, args);
         env.storage().instance().set(&VaultKey::Executing, &false);
         env.events().publish((symbol_short!("vault_exec"),), (owner, target, function));
@@ -133,6 +150,7 @@ impl TokenBoundVault {
 
     /// Read-only balance inspection for SEP-41 / SAC-style assets.
     pub fn inspect_asset_balance(env: Env, asset_contract: Address) -> i128 {
+        extend_vault_ttl(&env);
         let balance: i128 = env.invoke_contract(
             &asset_contract,
             &Symbol::new(&env, "balance"),
@@ -142,6 +160,7 @@ impl TokenBoundVault {
     }
 
     pub fn is_executing(env: Env) -> bool {
+        extend_vault_ttl(&env);
         env.storage().instance().get(&VaultKey::Executing).unwrap_or(false)
     }
 }
@@ -153,4 +172,8 @@ fn vault_salt(env: &Env, nft_contract: &Address, token_id: u64) -> BytesN<32> {
     preimage.append(&nft);
     preimage.append(&Bytes::from_slice(env, &token_id.to_be_bytes()));
     env.crypto().sha256(&preimage).to_bytes()
+}
+
+fn extend_vault_ttl(env: &Env) {
+    env.deployer().extend_ttl(env.current_contract_address(), TTL_THRESHOLD, LONG_TTL_EXTEND_TO);
 }
