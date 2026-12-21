@@ -44,6 +44,18 @@ export function useFaucetRewards(options: Props & { lang: string }) {
 
 
 
+  const loadStatus = useCallback(async () => {
+    const query = address ? `?walletAddress=${encodeURIComponent(address)}` : ""
+    const response = await fetch(`/api/faucet${query}`, { cache: "no-store" })
+    const data = (await response.json().catch(() => ({}))) as FaucetStatusResponse
+    if (!response.ok) throw new Error("Unable to load faucet status")
+    setStatus(data)
+  }, [address])
+
+  useEffect(() => {
+    void loadStatus().catch(() => setStatus({ enabled: false }))
+  }, [loadStatus])
+
   const ensureClassicTrustlineForReward = useCallback(async (): Promise<boolean> => {
     if (!address) return true
     const chamber = pickCopy(lang).chamber
