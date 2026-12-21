@@ -5,11 +5,13 @@ import { useRouter } from "next/navigation"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { useLang } from "@/components/lang-context"
 import { QrCodeDialog } from "./qr-code-dialog"
+import { SocialChips } from "@/components/profile/social-chips"
 import { SearchTab } from "@/components/profile/search-tab"
 import { OffersTab } from "@/components/profile/offers-tab"
 import { AchievementsTab } from "@/components/profile/achievements-tab"
 import { getProfileCopy } from "@/components/profile/profile-copy"
 import { ProfileHeader } from "@/components/profile/profile-header"
+import { ProfileSocialSection } from "@/components/profile/social-section"
 
 type NftItem = {
   tokenId: number
@@ -20,19 +22,6 @@ type NftItem = {
 
 type Tab = "artifacts" | "rewards" | "search" | "offers" | "achievements"
 
-function truncateAddress(addr: string) {
-  if (!addr || addr.length < 14) return addr
-  return `${addr.slice(0, 6)}…${addr.slice(-4)}`
-}
-
-function avatarInitials(displayName: string | undefined, address: string): string {
-  if (displayName?.trim()) {
-    const words = displayName.trim().split(/\s+/)
-    if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase()
-    return displayName.slice(0, 2).toUpperCase()
-  }
-  return address.slice(1, 3).toUpperCase()
-}
 
 type ProfilePanelProps = {
   open: boolean
@@ -216,69 +205,7 @@ export function ProfilePanel({ open, onOpenChange, address, disconnect }: Profil
           </button>
         </div>
 
-        {/* ── Social links ── */}
-        <div className="px-5 py-3 border-b border-violet-800/20">
-          <div className="flex items-center justify-between mb-2">
-            <span className="font-mono text-[8px] uppercase tracking-widest text-zinc-600">
-              {t.socialLabel}
-            </span>
-            {!editing && (
-              <div className="flex items-center gap-3">
-                {saveMsg && (
-                  <span className="font-mono text-[8px] text-violet-500">{saveMsg}</span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => { setForm(profile); setEditing(true) }}
-                  className="font-mono text-[8px] uppercase tracking-widest text-zinc-600 hover:text-violet-400 transition-colors"
-                >
-                  {t.edit}
-                </button>
-              </div>
-            )}
-          </div>
-
-          {!editing ? (
-            /* View mode */
-            <SocialChips profile={profile} />
-          ) : (
-            /* Edit mode */
-            <div className="space-y-1.5">
-              {SOCIAL_FIELDS.map(({ key, label, ph }) => (
-                <div key={key} className="flex items-center gap-2">
-                  <label className="w-20 shrink-0 font-mono text-[8px] uppercase tracking-widest text-zinc-600">
-                    {label}
-                  </label>
-                  <input
-                    type="text"
-                    value={form[key] ?? ""}
-                    onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
-                    placeholder={ph}
-                    className="flex-1 h-8 border border-zinc-700 bg-zinc-900 px-2 font-mono text-[11px] text-zinc-200 placeholder:text-zinc-700 focus:outline-none focus:border-violet-600 transition-colors"
-                    maxLength={40}
-                  />
-                </div>
-              ))}
-              <div className="flex items-center gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => void handleSave()}
-                  disabled={saving}
-                  className="font-mono text-[8px] uppercase tracking-widest text-violet-400 hover:text-violet-200 transition-colors disabled:opacity-50"
-                >
-                  {saving ? t.saving : t.save}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setEditing(false); setForm(profile) }}
-                  className="font-mono text-[8px] uppercase tracking-widest text-zinc-600 hover:text-zinc-400 transition-colors"
-                >
-                  {t.cancel}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        <ProfileSocialSection profile={profile} form={form} editing={editing} saving={saving} saveMsg={saveMsg} t={t} onEdit={() => { setForm(profile); setEditing(true) }} onSave={() => void handleSave()} onCancel={() => { setEditing(false); setForm(profile) }} onChange={(key, value) => setForm((current) => ({ ...current, [key]: value }))} />
 
         {/* ── Tabs ── */}
         <div className="flex border-b border-violet-800/20 shrink-0">
