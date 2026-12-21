@@ -81,32 +81,16 @@ export function computeExplorerMetadataDigest(input: {
 }
 
 async function defaultSorobanExplorerAdapter(
-  collectionId: number,
-  signal: AbortSignal,
+  _collectionId: number,
+  _signal: AbortSignal,
 ): Promise<Omit<ExplorerMetadataRecord, "digest" | "fetchedAt">> {
-  const rpcUrl = process.env.SOROBAN_RPC_URL?.trim() || "https://soroban-testnet.stellar.org"
   const contractId = process.env.PHASE_EXPLORER_METADATA_CONTRACT_ID?.trim()
   if (!contractId) {
     throw new Error("EXPLORER_CONTRACT_UNCONFIGURED")
   }
-
-  const response = await fetch(rpcUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: `explorer-meta-${collectionId}`,
-      method: "getLedgerEntries",
-      params: { keys: [] },
-    }),
-    signal,
-  })
-  if (!response.ok) {
-    throw new Error(`EXPLORER_RPC_HTTP_${response.status}`)
-  }
-
-  // Contract read stubbed to fail closed when no verified record is returned by RPC
-  throw new Error("EXPLORER_METADATA_NOT_FOUND")
+  // Fail closed until the application supplies a real Soroban ledger-entry
+  // decoder. An empty getLedgerEntries key list cannot prove metadata state.
+  throw new Error("EXPLORER_READ_ADAPTER_NOT_CONFIGURED")
 }
 
 function evaluateMetadataMatch(
