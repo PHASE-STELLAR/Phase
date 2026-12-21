@@ -13,6 +13,7 @@ use soroban_sdk::crypto::bn254::{Bn254Fr, Bn254G1Affine, Bn254G2Affine};
 const MAX_BIDS: u32 = 16;
 const TTL_THRESHOLD: u32 = 1_000;
 const TTL_EXTEND_TO: u32 = 10_000;
+const LONG_TTL_EXTEND_TO: u32 = 6_000_000;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -157,7 +158,7 @@ impl PhaseZkAuction {
         }
 
         env.storage().persistent().set(&key, &true);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, LONG_TTL_EXTEND_TO);
         env.events().publish(
             (Symbol::new(&env, "allowlist_claimed"), collection_id),
             (claimant, nullifier),
@@ -189,7 +190,7 @@ impl PhaseZkAuction {
         ends_at: u64,
     ) -> Result<u64, ZkError> {
         creator.require_auth();
-        if min_collateral <= 0 || ends_at <= env.ledger().timestamp() {
+        if min_collateral <= 0 || min_collateral > u64::MAX as i128 || ends_at <= env.ledger().timestamp() {
             return Err(ZkError::InvalidAuction);
         }
         let id: u64 = env.storage().instance().get(&DataKey::AuctionCounter).unwrap_or(0) + 1;
@@ -199,7 +200,7 @@ impl PhaseZkAuction {
         };
         let key = DataKey::Auction(id);
         env.storage().persistent().set(&key, &auction);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, LONG_TTL_EXTEND_TO);
         env.events().publish((symbol_short!("auction"),), id);
         Ok(id)
     }
@@ -219,7 +220,11 @@ impl PhaseZkAuction {
         if auction.settled || env.ledger().timestamp() >= auction.ends_at {
             return Err(ZkError::AuctionClosed);
         }
-        if collateral < auction.min_collateral { return Err(ZkError::InsufficientCollateral); }
+        if collateral < auction.min_collateral || collateral > u64::MAX as i128 { return Err(ZkError::InsufficientCollateral); }
+        let commitment_value = bytes32_to_u256(&env, &commitment);
+        if Bn254Fr::from_u256(commitment_value.clone()).to_u256() != commitment_value {
+            return Err(ZkError::InvalidPublicInputs);
+        }
         if auction.bids.len() >= MAX_BIDS { return Err(ZkError::TooManyBids); }
         for bid in auction.bids.iter() {
             if bid.bidder == bidder { return Err(ZkError::DuplicateBidder); }
@@ -228,7 +233,7 @@ impl PhaseZkAuction {
             .transfer(&bidder, &env.current_contract_address(), &collateral);
         auction.bids.push_back(Bid { bidder: bidder.clone(), commitment: commitment.clone(), collateral });
         env.storage().persistent().set(&key, &auction);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, LONG_TTL_EXTEND_TO);
         env.events().publish((Symbol::new(&env, "bid_committed"), auction_id), bidder);
         Ok(())
     }
@@ -253,7 +258,7 @@ impl PhaseZkAuction {
         let mut auction: Auction = env.storage().persistent().get(&key).ok_or(ZkError::InvalidAuction)?;
         if auction.settled { return Err(ZkError::AuctionClosed); }
         if env.ledger().timestamp() < auction.ends_at { return Err(ZkError::AuctionNotEnded); }
-        if winner_index >= auction.bids.len() || winner_bid <= 0 {
+        if winner_index >= auction.bids.len() || winner_bid <= 0 || winner_bid > u64::MAX as i128 {
             return Err(ZkError::InvalidWinner);
         }
         let winning_bid = auction.bids.get(winner_index).ok_or(ZkError::InvalidWinner)?;
