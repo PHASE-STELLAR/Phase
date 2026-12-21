@@ -79,6 +79,11 @@ fn set_metadata_requires_creator_auth_and_validates_input() {
         (s(&f.env, "Coins"), s(&f.env, "https://x"), false)
     );
 
+    let record = f.client.get_metadata_record(&7);
+    assert_eq!(record.metadata_digest, metadata_digest(&f.env, 7, &s(&f.env, "Coins"), &s(&f.env, "https://x")));
+    assert_eq!(record.updated_at, 42);
+    assert_eq!(record.creator, creator);
+
     assert_eq!(
         f.client.try_set_explorer_metadata(&creator, &8, &s(&f.env, ""), &s(&f.env, "https://x")),
         Err(Ok(ExplorerError::InvalidMetadata))
@@ -121,6 +126,21 @@ fn verify_requires_admin_auth_and_existing_collection() {
     assert_authorized(&f, &f.admin, "verify_collection", (3u64,).into_val(&f.env));
     assert!(f.client.is_verified(&3));
     assert_eq!(f.client.get_metadata(&3).2, true);
+}
+
+#[test]
+fn admin_can_recover_metadata_without_changing_creator_identity() {
+    let f = setup();
+    let creator = Address::generate(&f.env);
+    f.client.set_explorer_metadata(&creator, &9, &s(&f.env, "Before"), &s(&f.env, "https://before"));
+    f.client.verify_collection(&9);
+
+    f.client.set_explorer_metadata(&f.admin, &9, &s(&f.env, "After"), &s(&f.env, "https://after"));
+    let record = f.client.get_metadata_record(&9);
+    assert_eq!(record.creator, creator);
+    assert_eq!(record.collection_name, s(&f.env, "After"));
+    assert!(!record.verified);
+    assert_eq!(record.metadata_digest, metadata_digest(&f.env, 9, &s(&f.env, "After"), &s(&f.env, "https://after")));
 }
 
 #[test]
