@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { authorizeAdminRequest } from "@/lib/admin-key"
+import { adminAuthorizationFailure } from "@/lib/admin-key"
 import { isFeatureEnabled } from "@/lib/feature-flags"
 import {
   listDeadLetterQueue,
@@ -13,17 +13,19 @@ import {
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-function isAuthorized(req: NextRequest): boolean {
-  return authorizeAdminRequest(req).status === "ok"
+function isAuthorized(req: NextRequest): NextResponse | null {
+  const failure = adminAuthorizationFailure(req)
+  return failure
+    ? NextResponse.json({ error: failure.error }, { status: failure.status })
+    : null
 }
 
 export async function GET(req: NextRequest) {
   if (!isFeatureEnabled("phase-240")) {
     return NextResponse.json({ error: "Not Found" }, { status: 404 })
   }
-  if (!isAuthorized(req)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  }
+  const authFailure = isAuthorized(req)
+  if (authFailure) return authFailure
 
   const { searchParams } = new URL(req.url)
   const id = searchParams.get("id")
@@ -44,9 +46,8 @@ export async function POST(req: NextRequest) {
   if (!isFeatureEnabled("phase-240")) {
     return NextResponse.json({ error: "Not Found" }, { status: 404 })
   }
-  if (!isAuthorized(req)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  }
+  const authFailure = isAuthorized(req)
+  if (authFailure) return authFailure
 
   let body: any
   try {
