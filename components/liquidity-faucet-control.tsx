@@ -7,16 +7,10 @@ import type { Props, RewardType, RewardState } from "@/components/faucet/types"
 
 import { useLang } from "@/components/lang-context"
 import { FaucetHelpModal } from "@/components/faucet/help-modal"
-import { TokenIcon } from "@/components/token-icon"
-import {
-  buildClassicTrustlineTransactionXdr,
-  parseSignedTxXdr,
-} from "@/lib/classic-liq"
-import { formatLiq, getPublicClassicLiqIssuerG, stellarExpertTestnetContractUrl } from "@/lib/phase-protocol"
+import { formatLiq, getPublicClassicLiqIssuerG } from "@/lib/phase-protocol"
 import { cn } from "@/lib/utils"
 import { comparableStellarAccountG } from "@/lib/stellar-address"
 import { pickCopy } from "@/lib/phase-copy"
-import { ExplorerEnrichmentPanel } from "@/components/explorer-enrichment-panel"
 
 
 export function LiquidityFaucetControl({
@@ -38,7 +32,7 @@ export function LiquidityFaucetControl({
   const {
     status, lastTxHash, loading, loadingReward, rewardFlowPhase,
     helpOpen, setHelpOpen, missionsOpen, setMissionsOpen, nftCollectBusy,
-    nftCollectEligibility, request, handleFreighterNftCollect, loadStatus,
+    nftCollectEligibility, request, handleFreighterNftCollect,
   } = useFaucetRewards({ address, tokenBalance: _tokenBalance, className, compact, onNarrativeLog, onRefreshBalance, freighterNftCollect, hideInlineMissionToggle, omitLiquidityLane, omitMissionChain, omitHeader, omitFreighterNftBlock, lang })
 
   const closeHelp = useCallback(() => setHelpOpen(false), [setHelpOpen])
