@@ -6,6 +6,7 @@ import {
   LegalHoldError,
 } from "@/lib/legal-hold";
 import type { CreateLegalHoldInput, LegalHoldTargetType } from "@/lib/types/legal-hold";
+import { authorizeAdminRequest } from "@/lib/admin-key";
 
 export const dynamic = "force-dynamic";
 
@@ -17,10 +18,9 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const adminKey = process.env.PHASE_ADMIN_KEY?.trim();
-  const provided = request.headers.get("x-admin-key")?.trim();
-  if (adminKey && provided !== adminKey) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = authorizeAdminRequest(request);
+  if (auth.status !== "ok") {
+    return NextResponse.json({ error: "Unauthorized" }, { status: auth.status === "unconfigured" ? 503 : 401 });
   }
 
   const { searchParams } = request.nextUrl;
@@ -45,10 +45,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const adminKey = process.env.PHASE_ADMIN_KEY?.trim();
-  const provided = request.headers.get("x-admin-key")?.trim();
-  if (adminKey && provided !== adminKey) {
-    return NextResponse.json({ error: "Unauthorized: admin key required to place legal holds" }, { status: 401 });
+  const auth = authorizeAdminRequest(request);
+  if (auth.status !== "ok") {
+    return NextResponse.json({ error: "Unauthorized: admin key required to place legal holds" }, { status: auth.status === "unconfigured" ? 503 : 401 });
   }
 
   let body: Partial<CreateLegalHoldInput>;

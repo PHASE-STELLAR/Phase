@@ -4,6 +4,15 @@ use soroban_sdk::{
     Env, String, Symbol,
 };
 
+// SEP-0046 contract metadata; the `sep` claim follows SEP-0047 discovery.
+soroban_sdk::contractmeta!(key = "sep", val = "47");
+soroban_sdk::contractmeta!(key = "name", val = "PHASE Explorer Metadata");
+soroban_sdk::contractmeta!(key = "interface", val = "contractspecv0");
+soroban_sdk::contractmeta!(key = "role", val = "explorer-metadata");
+soroban_sdk::contractmeta!(key = "version", val = "0.1.0");
+soroban_sdk::contractmeta!(key = "protocol_version", val = "22");
+soroban_sdk::contractmeta!(key = "repository", val = "https://github.com/PHASE-STELLAR/Phase");
+
 #[cfg(test)]
 mod test;
 

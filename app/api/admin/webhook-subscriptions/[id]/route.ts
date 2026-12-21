@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { adminAuthorizationFailure } from "@/lib/admin-key"
 import { isPhase215Enabled } from "@/lib/webhook-subscriptions"
 import {
   deleteSubscription,
@@ -15,12 +16,11 @@ import {
 
 export const dynamic = "force-dynamic"
 
-function validateAdminAuth(req: NextRequest): boolean {
-  const authHeader = req.headers.get("authorization")
-  const adminToken = process.env.ADMIN_API_TOKEN?.trim()
-  if (!adminToken) return false
-  if (!authHeader || !authHeader.startsWith("Bearer ")) return false
-  return authHeader.substring(7) === adminToken
+function validateAdminAuth(req: NextRequest): NextResponse | null {
+  const failure = adminAuthorizationFailure(req)
+  return failure
+    ? NextResponse.json({ error: failure.error }, { status: failure.status })
+    : null
 }
 
 export async function DELETE(
@@ -30,12 +30,8 @@ export async function DELETE(
   if (!isPhase215Enabled()) {
     return NextResponse.json({ error: "Not found" }, { status: 404 })
   }
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 },
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   const { id } = await params
   const removed = await deleteSubscription(id)
@@ -52,12 +48,8 @@ export async function POST(
   if (!isPhase215Enabled()) {
     return NextResponse.json({ error: "Not found" }, { status: 404 })
   }
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 },
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   const { id } = await params
   const rotate = req.nextUrl.searchParams.get("rotate")

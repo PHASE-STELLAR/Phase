@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { adminAuthorizationFailure } from "@/lib/admin-key"
 import { isPhase216Enabled, revokeLicense } from "@/lib/license-revocation"
 
 /**
@@ -10,10 +11,11 @@ import { isPhase216Enabled, revokeLicense } from "@/lib/license-revocation"
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-function validateAdminAuth(req: NextRequest): boolean {
-  const token = process.env.ADMIN_API_TOKEN?.trim()
-  if (!token) return false
-  return req.headers.get("authorization") === `Bearer ${token}`
+function validateAdminAuth(req: NextRequest): NextResponse | null {
+  const failure = adminAuthorizationFailure(req)
+  return failure
+    ? NextResponse.json({ error: failure.error }, { status: failure.status })
+    : null
 }
 
 export async function POST(
@@ -23,9 +25,8 @@ export async function POST(
   if (!isPhase216Enabled()) {
     return NextResponse.json({ error: "Not found" }, { status: 404 })
   }
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   const { collection_id } = await params
   const collectionId = Number(collection_id)
