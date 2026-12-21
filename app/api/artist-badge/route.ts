@@ -9,6 +9,7 @@ import {
   issueVerifiedArtistBadge,
 } from "@/lib/artist-attestation"
 import { createApiRequestContext } from "@/lib/api-observability"
+import { authorizeAdminRequest } from "@/lib/admin-key"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -40,15 +41,11 @@ function statusForCode(code: ArtistAttestationError["code"]): number {
  * than open, so a missing secret can never silently fall back to public.
  */
 function adminAuthOk(req: NextRequest): { ok: true } | { ok: false; status: number; error: string } {
-  const adminKey = process.env.PHASE_ADMIN_KEY?.trim()
-  if (!adminKey) {
-    return { ok: false, status: 503, error: "Badge issuance is not configured (PHASE_ADMIN_KEY unset)." }
-  }
-  const provided = req.headers.get("x-admin-key")?.trim()
-  if (!provided || provided !== adminKey) {
-    return { ok: false, status: 403, error: "Forbidden" }
-  }
-  return { ok: true }
+  const auth = authorizeAdminRequest(req)
+  if (auth.status === "ok") return { ok: true }
+  return auth.status === "unconfigured"
+    ? { ok: false, status: 503, error: "Badge issuance is not configured." }
+    : { ok: false, status: 403, error: "Forbidden" }
 }
 
 export async function GET(req: NextRequest) {
