@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffect } from "react"
 import { createPortal } from "react-dom"
 
 type HelpCopy = {
@@ -12,6 +13,18 @@ type HelpCopy = {
 }
 
 export function FaucetHelpModal({ open, copy, onClose }: { open: boolean; copy: HelpCopy; onClose: () => void }) {
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") onClose() }
+    window.addEventListener("keydown", onKeyDown)
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    return () => {
+      window.removeEventListener("keydown", onKeyDown)
+      document.body.style.overflow = previousOverflow
+    }
+  }, [open, onClose])
+
   if (!open || typeof document === "undefined") return null
   return createPortal(
     <div className="fixed inset-0 z-[500] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="liq-rewards-help-title">
