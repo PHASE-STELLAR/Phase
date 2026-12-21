@@ -50,6 +50,36 @@ export type Groth16ProofJson = {
   curve: "bn128"
 }
 
+function encodeUint256(value: string): Uint8Array {
+  const n = BigInt(value)
+  if (n < 0n || n >= (1n << 256n)) throw new Error("Groth16 coordinate is outside uint256.")
+  const hex = n.toString(16).padStart(64, "0")
+  return Uint8Array.from(hex.match(/.{2}/g)!.map((byte) => Number.parseInt(byte, 16)))
+}
+
+function concatHex(parts: Uint8Array[]): string {
+  return parts.map((part) => Array.from(part, (byte) => byte.toString(16).padStart(2, "0")).join("")).join("")
+}
+
+/** Convert snarkjs BN128 proof coordinates to Soroban's uncompressed big-endian G1/G2 bytes. */
+export function serializeGroth16Proof(proof: Groth16ProofJson): { a: string; b: string; c: string } {
+  if (proof.protocol !== "groth16" || proof.curve !== "bn128") {
+    throw new Error("Expected a Groth16 BN128 proof.")
+  }
+  if (proof.pi_a.length < 2 || proof.pi_c.length < 2 || proof.pi_b.length < 2 ||
+      proof.pi_b[0].length < 2 || proof.pi_b[1].length < 2) {
+    throw new Error("Groth16 proof is missing curve coordinates.")
+  }
+  const a = concatHex([encodeUint256(proof.pi_a[0]), encodeUint256(proof.pi_a[1])])
+  // snarkjs serializes Fp2 as c0,c1; Soroban's G2 host encoding is c1||c0.
+  const b = concatHex([
+    encodeUint256(proof.pi_b[0][1]), encodeUint256(proof.pi_b[0][0]),
+    encodeUint256(proof.pi_b[1][1]), encodeUint256(proof.pi_b[1][0]),
+  ])
+  const c = concatHex([encodeUint256(proof.pi_c[0]), encodeUint256(proof.pi_c[1])])
+  return { a, b, c }
+}
+
 export interface BrowserGroth16Prover {
   fullProve(
     input: Record<string, string | string[] | string[][]>,
