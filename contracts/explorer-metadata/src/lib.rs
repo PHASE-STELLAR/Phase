@@ -127,6 +127,7 @@ impl PhaseExplorerMetadata {
         let mut metadata: ExplorerMetadata = env.storage().persistent()
             .get(&key).ok_or(ExplorerError::NotFound)?;
         metadata.verified = true;
+        metadata.verified_issuer = admin.clone();
         metadata.updated_at = env.ledger().timestamp();
         env.storage().persistent().set(&key, &metadata);
         env.storage().persistent().extend_ttl(&key, STORAGE_TTL_THRESHOLD, STORAGE_TTL_EXTEND_TO);
@@ -152,8 +153,10 @@ impl PhaseExplorerMetadata {
     }
 
     pub fn is_verified(env: Env, collection_id: u64) -> Result<bool, ExplorerError> {
+        let key = DataKey::CollectionMetadata(collection_id);
         let metadata: ExplorerMetadata = env.storage().persistent()
-            .get(&DataKey::CollectionMetadata(collection_id)).ok_or(ExplorerError::NotFound)?;
+            .get(&key).ok_or(ExplorerError::NotFound)?;
+        env.storage().persistent().extend_ttl(&key, STORAGE_TTL_THRESHOLD, STORAGE_TTL_EXTEND_TO);
         Ok(metadata.verified)
     }
 }
