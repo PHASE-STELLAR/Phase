@@ -71,6 +71,28 @@ jobs:
             exit 1
           fi
           git worktree remove --force "$base_dir"
+      - name: Verify contract metadata custom section
+        if: github.event_name == 'pull_request' && contains(fromJSON('["mock-token","phase-protocol","explorer-metadata","proof-relay"]'), matrix.crate)
+        env:
+          CRATE: ${{ matrix.crate }}
+        run: |
+          set -euo pipefail
+          case "$CRATE" in
+            mock-token) wasm="contracts/mock-token/target/wasm32-unknown-unknown/release/mock_token.wasm"; name="PHASE Mock Token"; role="test-token" ;;
+            phase-protocol) wasm="contracts/phase-protocol/target/wasm32-unknown-unknown/release/phase_protocol.wasm"; name="PHASE Protocol"; role="protocol" ;;
+            explorer-metadata) wasm="contracts/explorer-metadata/target/wasm32-unknown-unknown/release/phase_explorer_metadata.wasm"; name="PHASE Explorer Metadata"; role="explorer-metadata" ;;
+            proof-relay) wasm="contracts/proof-relay/target/wasm32-unknown-unknown/release/phase_proof_relay.wasm"; name="PHASE Proof Relay"; role="proof-relay" ;;
+            *) exit 1 ;;
+          esac
+          meta="$RUNNER_TEMP/$CRATE-contract-meta.txt"
+          stellar contract info meta --wasm "$wasm" | tee "$meta"
+          grep -F "sep: 47" "$meta"
+          grep -F "name: $name" "$meta"
+          grep -F "version: 0.1.0" "$meta"
+          grep -F "interface: contractspecv0" "$meta"
+          grep -F "role: $role" "$meta"
+          grep -F "protocol_version: 22" "$meta"
+          grep -F "repository: https://github.com/PHASE-STELLAR/Phase" "$meta"
       - name: Install wasm-opt
         run: |
           sudo apt-get update
