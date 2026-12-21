@@ -81,12 +81,12 @@ fn proof_submission_is_chain_scoped_and_replay_protected() {
     let f = setup(2);
     let unknown = String::from_str(&f.env, "solana");
     assert_eq!(
-        f.client.try_submit_proof(&msg(&f.env, 1), &payload(&f.env), &unknown),
+        f.client.try_submit_proof(&msg(&f.env, 1), &payload(&f.env), &unknown, &1),
         Err(Ok(ProofRelayError::InvalidChain))
     );
-    f.client.submit_proof(&msg(&f.env, 1), &payload(&f.env), &chain(&f.env));
+    f.client.submit_proof(&msg(&f.env, 1), &payload(&f.env), &chain(&f.env), &1);
     assert_eq!(
-        f.client.try_submit_proof(&msg(&f.env, 1), &payload(&f.env), &chain(&f.env)),
+        f.client.try_submit_proof(&msg(&f.env, 1), &payload(&f.env), &chain(&f.env), &2),
         Err(Ok(ProofRelayError::AlreadyVerified))
     );
 }
@@ -95,7 +95,7 @@ fn proof_submission_is_chain_scoped_and_replay_protected() {
 fn valid_distinct_ed25519_signatures_finalize_proof() {
     let f = setup(2);
     let id = msg(&f.env, 2);
-    f.client.submit_proof(&id, &payload(&f.env), &chain(&f.env));
+    f.client.submit_proof(&id, &payload(&f.env), &chain(&f.env), &1);
     f.env.ledger().with_mut(|l| l.timestamp = 777);
     let signatures = attestations(&f, &id, 2);
     assert_eq!(f.client.verify_proof(&id, &signatures), ProofStatus::Verified);
@@ -110,7 +110,7 @@ fn valid_distinct_ed25519_signatures_finalize_proof() {
 fn duplicate_signers_and_unknown_identities_are_rejected() {
     let f = setup(2);
     let id = msg(&f.env, 3);
-    f.client.submit_proof(&id, &payload(&f.env), &chain(&f.env));
+    f.client.submit_proof(&id, &payload(&f.env), &chain(&f.env), &2);
     let one = attestations(&f, &id, 1).get_unchecked(0);
     assert_eq!(
         f.client.try_verify_proof(&id, &vec![&f.env, one.clone(), one]),
@@ -133,7 +133,7 @@ fn proof_nonce_is_persisted_per_chain() {
     f.client.add_chain(&polygon);
     f.client.submit_proof(&msg(&f.env, 10), &payload(&f.env), &chain(&f.env));
     f.client.submit_proof(&msg(&f.env, 11), &payload(&f.env), &chain(&f.env));
-    f.client.submit_proof(&msg(&f.env, 12), &payload(&f.env), &polygon);
+    f.client.submit_proof(&msg(&f.env, 12), &payload(&f.env), &polygon, &1);
     let nonce = |b: u8| -> u64 {
         f.env.as_contract(&f.id, || {
             f.env.storage().persistent()
