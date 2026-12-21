@@ -150,6 +150,8 @@ export const ENV_SURFACES = {
     NEXT_PUBLIC_PHASER_LIQ_TOKEN_CONTRACT: contractId("Client PHASELQ token contract override."),
     NEXT_PUBLIC_PHASE_PROTOCOL_ID: contractId("PHASE protocol (NFT) contract."),
     PHASE_PROTOCOL_ID: contractId("Server alias for the PHASE protocol contract."),
+    PHASE_EXPLORER_METADATA_CONTRACT_ID: contractId("Soroban explorer metadata contract read by the explorer API."),
+    PHASE_PROOF_RELAY_CONTRACT_ID: contractId("Soroban proof relay contract used for signed proof verification."),
     NEXT_PUBLIC_CLASSIC_LIQ_ASSET_CODE: refined("Classic PHASELQ asset code.", (v) => /^[A-Za-z0-9]{1,12}$/.test(v), "must be 1-12 alphanumeric characters"),
     CLASSIC_LIQ_ASSET_CODE: refined("Server classic asset code.", (v) => /^[A-Za-z0-9]{1,12}$/.test(v), "must be 1-12 alphanumeric characters"),
     NEXT_PUBLIC_CLASSIC_LIQ_ISSUER: accountId("Classic PHASELQ issuer account."),
@@ -170,6 +172,7 @@ export const ENV_SURFACES = {
     CLASSIC_LIQ_ISSUER_SECRET: secretSeed("Classic PHASELQ issuer signer."),
     PHASE_MINT_DISTRIBUTOR_SECRET: secretSeed("Mint distributor signer."),
     SEP10_SERVER_SECRET: secretSeed("SEP-10 web-auth server signing key."),
+    PHASE_PROOF_RELAY_RELAYER_SECRET: secretSeed("Relayer account that submits proof relay transactions."),
   },
   access: {
     ADMIN_API_TOKEN: credential("Bearer token for admin API routes."),

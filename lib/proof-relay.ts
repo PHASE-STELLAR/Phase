@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { Address, BASE_FEE, Contract, Keypair, nativeToScVal, rpc, TransactionBuilder, xdr } from "@stellar/stellar-sdk"
 import { z } from "zod"
 import { getDb } from "@/lib/sqlite-db"
 
@@ -8,8 +9,8 @@ export const ProofSubmissionSchema = z.object({
   msg_id: z.string().regex(/^[a-f0-9]{64}$/i, "msg_id must be a 32-byte hex string"),
   source_chain: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/, "Invalid source_chain"),
   payload: z.string().min(1).max(16_384),
-  nonce: z.number().int().nonnegative().default(0),
-  signatures: z.array(z.string().min(1).max(512)).min(1),
+  nonce: z.number().int().positive(),
+  signatures: z.array(z.object({ signer: z.string().min(1).max(64), signature: z.string().regex(/^[a-f0-9]{128}$/i) })).min(1),
   proof_hash: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
 })
 
@@ -74,20 +75,42 @@ function ensureProofRelayTable(): void {
 }
 
 /**
- * Deterministic canonical byte encoding for proof hashing and on-chain relay verification.
+ * Domain-separated SHA-256 digest shared with the proof-relay contract.
  */
-export function canonicalProofBytes(input: Pick<ProofSubmission, "msg_id" | "source_chain" | "payload" | "nonce">): Buffer {
-  const canonical = JSON.stringify({
-    msg_id: input.msg_id.toLowerCase(),
-    source_chain: input.source_chain,
-    payload: input.payload,
-    nonce: input.nonce ?? 0,
-  })
-  return Buffer.from(canonical, "utf8")
+export function canonicalProofBytes(
+  input: Pick<ProofSubmission, "msg_id" | "source_chain" | "payload" | "nonce">,
+  contractId = process.env.PHASE_PROOF_RELAY_CONTRACT_ID?.trim(),
+  networkPassphrase = process.env.STELLAR_NETWORK_PASSPHRASE?.trim(),
+): Buffer {
+  if (!contractId || !networkPassphrase) {
+    throw new ProofRelayError("RELAY_UNAVAILABLE", "PHASE_PROOF_RELAY_CONTRACT_ID and STELLAR_NETWORK_PASSPHRASE are required to compute the on-chain digest.")
+  }
+  const chain = Buffer.from(input.source_chain, "utf8")
+  const payload = Buffer.from(input.payload, "utf8")
+  const msgId = Buffer.from(input.msg_id, "hex")
+  const nonce = Buffer.alloc(8)
+  nonce.writeBigUInt64BE(BigInt(input.nonce ?? 0))
+  const u32 = (value: number) => {
+    const out = Buffer.alloc(4)
+    out.writeUInt32BE(value)
+    return out
+  }
+  const preimage = Buffer.concat([
+    Buffer.from("PHASE_PROOF_RELAY_V1", "utf8"),
+    createHash("sha256").update(networkPassphrase, "utf8").digest(),
+    Buffer.from(contractId, "utf8"),
+    msgId,
+    u32(chain.length),
+    chain,
+    nonce,
+    u32(payload.length),
+    payload,
+  ])
+  return createHash("sha256").update(preimage).digest()
 }
 
 export function computeProofHash(input: Pick<ProofSubmission, "msg_id" | "source_chain" | "payload" | "nonce">): string {
-  return createHash("sha256").update(canonicalProofBytes(input)).digest("hex")
+  return canonicalProofBytes(input).toString("hex")
 }
 
 /**
@@ -167,46 +190,100 @@ export function recordProofVerificationIdempotently(
   }
 }
 
+function attestationToScVal(attestation: ProofSubmission["signatures"][number]): xdr.ScVal {
+  const entries = [
+    new xdr.ScMapEntry({
+      key: xdr.ScVal.scvSymbol("signature"),
+      val: xdr.ScVal.scvBytes(Buffer.from(attestation.signature, "hex")),
+    }),
+    new xdr.ScMapEntry({
+      key: xdr.ScVal.scvSymbol("signer"),
+      val: xdr.ScVal.scvAddress(new Address(attestation.signer).toScAddress()),
+    }),
+  ]
+  return xdr.ScVal.scvMap(new xdr.ScMap(entries))
+}
+
 async function defaultProofRelayAdapter(
   submission: ProofSubmission,
   _canonicalBytes: Buffer,
   _proofHash: string,
-  signal: AbortSignal,
+  _signal: AbortSignal,
 ): Promise<ProofRelayAdapterResult> {
   const rpcUrl = process.env.SOROBAN_RPC_URL?.trim() || "https://soroban-testnet.stellar.org"
   const contractId = process.env.PHASE_PROOF_RELAY_CONTRACT_ID?.trim()
-  if (!contractId) {
+  const relayerSecret = process.env.PHASE_PROOF_RELAY_RELAYER_SECRET?.trim()
+  const networkPassphrase = process.env.STELLAR_NETWORK_PASSPHRASE?.trim()
+  if (!contractId || !relayerSecret || !networkPassphrase) {
     return {
       verified: false,
       code: "RELAY_UNAVAILABLE",
-      reason: "PHASE_PROOF_RELAY_CONTRACT_ID is not configured.",
+      reason: "Proof relay contract, relayer secret, and network passphrase must be configured.",
     }
   }
 
-  const response = await fetch(rpcUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: `proof-relay-${submission.msg_id.slice(0, 12)}`,
-      method: "getLedgerEntries",
-      params: { keys: [] },
-    }),
-    signal,
-  })
+  try {
+    const server = new rpc.Server(rpcUrl, { timeout: PROOF_RELAY_TIMEOUT_MS })
+    const relayer = Keypair.fromSecret(relayerSecret)
+    const account = await server.getAccount(relayer.publicKey())
+    const contract = new Contract(contractId)
+    const msgId = xdr.ScVal.scvBytes(Buffer.from(submission.msg_id, "hex"))
+    const proofData = xdr.ScVal.scvBytes(Buffer.from(submission.payload, "utf8"))
+    const sourceChain = xdr.ScVal.scvString(submission.source_chain)
+    const nonce = nativeToScVal(BigInt(submission.nonce), { type: "u64" })
+    const attestations = xdr.ScVal.scvVec(
+      new xdr.ScVec(submission.signatures.map(attestationToScVal)),
+    )
 
-  if (!response.ok) {
+    const transaction = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase,
+    })
+      .addOperation(contract.call("submit_proof", msgId, proofData, sourceChain, nonce))
+      .addOperation(contract.call("verify_proof", msgId, attestations))
+      .setTimeout(30)
+      .build()
+
+    const simulation = await server.simulateTransaction(transaction)
+    if ("error" in simulation && simulation.error) {
+      return {
+        verified: false,
+        code: "CONTRACT_REJECTED",
+        reason: String(simulation.error),
+      }
+    }
+
+    const assembled = rpc.assembleTransaction(transaction, simulation).build()
+    assembled.sign(relayer)
+    const submitted = await server.sendTransaction(assembled)
+    if (submitted.status === "ERROR") {
+      return {
+        verified: false,
+        code: "RELAY_UNAVAILABLE",
+        reason: "Soroban RPC rejected the proof-relay transaction before inclusion.",
+      }
+    }
+
+    const result = await server.pollTransaction(submitted.hash, { attempts: 30 })
+    if (result.status !== "SUCCESS") {
+      return {
+        verified: false,
+        code: result.status === "FAILED" ? "CONTRACT_REJECTED" : "RELAY_UNAVAILABLE",
+        reason: `Proof-relay transaction finished with status ${result.status}.`,
+      }
+    }
+    return {
+      verified: true,
+      txHash: submitted.hash,
+      verifiedAt: Math.floor(Date.now() / 1000),
+    }
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err)
     return {
       verified: false,
       code: "RELAY_UNAVAILABLE",
-      reason: `Soroban RPC returned HTTP ${response.status}`,
+      reason,
     }
-  }
-
-  return {
-    verified: false,
-    code: "CONTRACT_REJECTED",
-    reason: "Proof not verified on-chain by relay contract.",
   }
 }
 

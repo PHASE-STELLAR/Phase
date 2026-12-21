@@ -1,7 +1,7 @@
 #![no_std]
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, token, Address, Bytes,
-    BytesN, Env, Map, String, Symbol, Vec,
+    BytesN, Env, IntoVal, Map, String, Symbol, Vec,
 };
 
 mod economy;
@@ -54,6 +54,7 @@ pub enum PhaseError {
     InvalidSchedule = 39,
     /// `initialize` ya se ejecutó: re-inicializar permitiría re-apuntar token/tesorería y tomar el rol Admin.
     AlreadyInitialized = 40,
+    TokenBoundVaultCycle = 41,
 }
 
 /// Configuración de una colección creada por un usuario (factory).
@@ -135,6 +136,7 @@ pub enum DataKey {
     /// el ruteo real es un path payment clásico firmado por la tesorería, porque
     /// Soroban no puede emitir operaciones del DEX clásico.
     PoolLegConfig,
+    TokenBoundVaultFactory,
 }
 
 /// Configuración del pool leg (PHASELQ/XLM clásico o router Soroswap).
@@ -293,6 +295,26 @@ fn append_soroban_str_to_bytes(acc: &mut Bytes, s: &String) {
 
 fn append_literal_to_bytes(acc: &mut Bytes, lit: &[u8]) {
     acc.extend_from_slice(lit);
+}
+
+/// Refuse to transfer an NFT into the deterministic vault owned by that same NFT.
+fn reject_token_bound_vault_custody(env: &Env, recipient: &Address, token_id: u64) -> Result<(), PhaseError> {
+    let factory: Option<Address> = env.storage().instance().get(&DataKey::TokenBoundVaultFactory);
+    if let Some(factory_address) = factory {
+        let vault: Address = env.invoke_contract(
+            &factory_address,
+            &Symbol::new(env, "vault_address"),
+            soroban_sdk::vec![
+                env,
+                env.current_contract_address().into_val(env),
+                token_id.into_val(env),
+            ],
+        );
+        if &vault == recipient {
+            return Err(PhaseError::TokenBoundVaultCycle);
+        }
+    }
+    Ok(())
 }
 
 fn adjust_nft_balance_count(env: &Env, account: Address, delta: i128) {
@@ -715,6 +737,15 @@ impl PhaseProtocol {
             (token_address, required_amount, protocol_treasury),
         );
 
+        Ok(())
+    }
+
+    /// Configure the deterministic token-bound vault factory used to prevent NFT self-custody.
+    pub fn set_token_bound_vault_factory(env: Env, factory: Address) -> Result<(), PhaseError> {
+        let admin: Address = env.storage().instance()
+            .get(&symbol_short!("Admin")).ok_or(PhaseError::NotAuthorized)?;
+        admin.require_auth();
+        env.storage().instance().set(&DataKey::TokenBoundVaultFactory, &factory);
         Ok(())
     }
 
@@ -1316,6 +1347,7 @@ impl PhaseProtocol {
         if from == to {
             return Err(PhaseError::SelfTransfer);
         }
+        reject_token_bound_vault_custody(env, &to, token_id)?;
         let current: Address = env
             .storage()
             .persistent()
