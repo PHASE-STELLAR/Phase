@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { authorizeAdminRequest } from "@/lib/admin-key"
 import { isPhase215Enabled } from "@/lib/webhook-subscriptions"
 import { listDeliveries } from "@/lib/webhook-delivery-log"
 
@@ -10,9 +11,7 @@ import { listDeliveries } from "@/lib/webhook-delivery-log"
 export const dynamic = "force-dynamic"
 
 function validateAdminAuth(req: NextRequest): boolean {
-  const token = process.env.ADMIN_API_TOKEN?.trim()
-  if (!token) return false
-  return req.headers.get("authorization") === `Bearer ${token}`
+  return authorizeAdminRequest(req).status === "ok"
 }
 
 export async function GET(req: NextRequest) {
