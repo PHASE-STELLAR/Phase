@@ -1,7 +1,7 @@
 extern crate std;
 
 use super::*;
-use soroban_sdk::{contract, contractimpl, testutils::Address as _, Address, Env, IntoVal, Symbol, Val};
+use soroban_sdk::{contract, contractimpl, testutils::Address as _, Address, Env, IntoVal, Symbol, TryFromVal, Val};
 
 #[contract]
 pub struct MockNft;
@@ -40,7 +40,7 @@ fn vault_reads_nft_binding_and_executes_as_current_owner() {
     let target = env.register(Echo, ());
     let args: Vec<Val> = vec![&env, 7u32.into_val(&env)];
     let result = client.execute(&target, &Symbol::new(&env, "echo"), &args);
-    assert_eq!(u32::try_from(result).unwrap(), 7);
+    assert_eq!(u32::try_from_val(&env, &result).unwrap(), 7);
     assert!(!client.is_executing());
 }
 
