@@ -9,7 +9,7 @@ export const EXPLORER_ADAPTER_TIMEOUT_MS = 3_000
 export const ExplorerMetadataSchema = z.object({
   collectionId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   name: z.string().min(1).refine((value) => Buffer.byteLength(value, "utf8") <= 256),
-  externalUrl: z.string().refine((value) => Buffer.byteLength(value, "utf8") <= 1024),
+  externalUrl: z.string().min(1).refine((value) => Buffer.byteLength(value, "utf8") <= 1024),
   verified: z.boolean(),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   fetchedAt: z.number().int().nonnegative(),
