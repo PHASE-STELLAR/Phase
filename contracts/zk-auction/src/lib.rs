@@ -6,13 +6,12 @@ mod test;
 use soroban_poseidon::poseidon_hash;
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, token, vec, Address,
-    Bytes, BytesN, Env, String, Symbol, U256, Vec,
+    Bytes, BytesN, Env, Symbol, U256, Vec,
 };
 use soroban_sdk::crypto::bn254::{Bn254Fr, Bn254G1Affine, Bn254G2Affine};
 
 const MAX_BIDS: u32 = 16;
 const TTL_THRESHOLD: u32 = 1_000;
-const TTL_EXTEND_TO: u32 = 10_000;
 const LONG_TTL_EXTEND_TO: u32 = 6_000_000;
 
 #[contracterror]
@@ -240,7 +239,7 @@ impl PhaseZkAuction {
     }
 
     /// Public inputs (53 total): auction_id, bid_count, winner_index, winner_bid,
-    /// winner_address_hash, then 16 triples of (commitment, collateral, active).
+    /// winner_address_hash, commitments[16], collateral[16], active[16].
     /// The Groth16 circuit proves each commitment opens to a bid <= its collateral
     /// and the selected winner bid is >= every other bid. Losing bids stay private.
     pub fn settle_auction(
@@ -377,7 +376,7 @@ fn u64_to_u256(env: &Env, value: u64) -> U256 {
 fn address_hash(env: &Env, address: &Address) -> BytesN<32> {
     // Keep the public input strictly below the BN254 scalar modulus (248-bit value).
     let text = address.to_string().to_bytes();
-    let digest = env.crypto().sha256(&text).to_array();
+    let digest = env.crypto().sha256(&text).to_bytes().to_array();
     let mut field_bytes = [0u8; 32];
     field_bytes[1..32].copy_from_slice(&digest[1..32]);
     BytesN::from_array(env, &field_bytes)
