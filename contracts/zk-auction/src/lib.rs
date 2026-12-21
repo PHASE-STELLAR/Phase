@@ -359,17 +359,23 @@ fn auction_public_inputs(
     inputs.push_back(U256::from_u32(env, winner_index));
     inputs.push_back(i128_to_u256(env, winner_bid)?);
     inputs.push_back(bytes32_to_u256(env, &address_hash(env, winner)));
+    // Match Circom public-signal ordering: commitments[16], collateral[16], active[16].
     for i in 0..MAX_BIDS {
         if i < auction.bids.len() {
-            let bid = auction.bids.get_unchecked(i);
-            inputs.push_back(bytes32_to_u256(env, &bid.commitment));
-            inputs.push_back(i128_to_u256(env, bid.collateral)?);
-            inputs.push_back(U256::from_u32(env, 1));
+            inputs.push_back(bytes32_to_u256(env, &auction.bids.get_unchecked(i).commitment));
         } else {
             inputs.push_back(U256::from_u32(env, 0));
-            inputs.push_back(U256::from_u32(env, 0));
+        }
+    }
+    for i in 0..MAX_BIDS {
+        if i < auction.bids.len() {
+            inputs.push_back(i128_to_u256(env, auction.bids.get_unchecked(i).collateral)?);
+        } else {
             inputs.push_back(U256::from_u32(env, 0));
         }
+    }
+    for i in 0..MAX_BIDS {
+        inputs.push_back(U256::from_u32(env, if i < auction.bids.len() { 1 } else { 0 }));
     }
     Ok(inputs)
 }
