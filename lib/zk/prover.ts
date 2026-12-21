@@ -1,3 +1,36 @@
+export type Poseidon2 = (inputs: [bigint, bigint]) => bigint
+export type Poseidon4 = (inputs: [bigint, bigint, bigint, bigint]) => bigint
+export type Sha256 = (input: Uint8Array) => Promise<Uint8Array>
+
+export async function addressHashToField(strkey: string, sha256: Sha256): Promise<bigint> {
+  const digest = await sha256(new TextEncoder().encode(strkey))
+  if (digest.length !== 32) throw new Error("SHA-256 must return 32 bytes.")
+  const normalized = new Uint8Array(32)
+  normalized.set(digest.slice(1), 1)
+  return BigInt(`0x${Array.from(normalized, (b) => b.toString(16).padStart(2, "0")).join("")}`)
+}
+
+export function privateAllowlistNullifier(
+  poseidon2: Poseidon2,
+  secret: bigint,
+  collectionId: bigint,
+): bigint {
+  return poseidon2([secret, collectionId])
+}
+
+export function sealedBidCommitment(
+  poseidon4: Poseidon4,
+  bid: bigint,
+  salt: bigint,
+  bidderHash: bigint,
+  auctionId: bigint,
+): bigint {
+  if (bid < 0n || salt < 0n || bidderHash < 0n || auctionId < 0n) {
+    throw new Error("Poseidon inputs must be non-negative field elements.")
+  }
+  return poseidon4([bid, salt, bidderHash, auctionId])
+}
+
 export type Groth16ProofJson = {
   pi_a: string[]
   pi_b: string[][]
