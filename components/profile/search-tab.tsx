@@ -18,7 +18,7 @@ type SearchResult = {
 
 type SearchFilter = "all" | "collectors" | "world_creators" | "following"
 
-type SearchCopy = {
+export type SearchCopy = {
   searchPlaceholder: string
   searchInitial: string
   searchNoResults: string
@@ -102,7 +102,7 @@ function SearchResultCard({ r, t }: { r: SearchResult; t: SearchCopy }) {
   )
 }
 
-function SearchTab({ t, viewerAddress }: { t: SearchCopy; viewerAddress: string }) {
+export function SearchTab({ t, viewerAddress }: { t: SearchCopy; viewerAddress: string }) {
   const [query, setQuery] = useState("")
   const [filter, setFilter] = useState<SearchFilter>("all")
   const [results, setResults] = useState<SearchResult[]>([])
