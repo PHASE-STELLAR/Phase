@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { authorizeAdminRequest } from "@/lib/admin-key"
 import { getSignal, takedownSignal, restoreSignal, isModerationEnabled } from "@/lib/signal-store"
 import { createNotification } from "@/lib/notification-store"
 import { isFeatureEnabled } from "@/lib/feature-flags"
@@ -43,6 +44,12 @@ type ModerateBody = {
   reason?: unknown
   moderator_wallet?: unknown
   moderator_signature?: unknown
+}
+
+function adminAuthorizationResponse(request: NextRequest): NextResponse | null {
+  const auth = authorizeAdminRequest(request)
+  if (auth.status === "ok") return null
+  return NextResponse.json({ error: "Unauthorized" }, { status: auth.status === "unconfigured" ? 503 : 401 })
 }
 
 export async function GET(
