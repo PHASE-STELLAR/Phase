@@ -4,7 +4,7 @@ use soroban_sdk::{
     BytesN, Env, IntoVal, Map, String, Symbol, Vec,
 };
 
-// SEP-0047 contract metadata published in the WASM custom section.
+// SEP-0046 contract metadata; the `sep` claim follows SEP-0047 discovery.
 soroban_sdk::contractmeta!(key = "sep", val = "47");
 soroban_sdk::contractmeta!(key = "name", val = "PHASE Protocol");
 soroban_sdk::contractmeta!(key = "interface", val = "contractspecv0");
