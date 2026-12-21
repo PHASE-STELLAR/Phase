@@ -22,3 +22,15 @@ The repository does not commit generated proving keys, ceremony transcripts, or 
 ## Protocol requirement
 
 Deploy this crate only to a Stellar network running Protocol 25 or newer. It is deliberately separate from the SDK 22 contracts. Building it with SDK 22 or targeting an older protocol cannot provide the required BN254/Poseidon host functions.
+
+## Client helpers
+
+`lib/zk/prover.ts` provides browser-compatible witness builders, injected Groth16 proving adapters, Poseidon input helpers, public-input layout checks, and serializers for snarkjs BN128 proof and verification-key points. The application supplies its own `BrowserGroth16Prover` implementation and loads the generated WASM / proving key from a trusted artifact host.
+
+Before submitting:
+1. Derive the wallet hash with `addressHashToField` (SHA-256 of the Stellar StrKey, with the first digest byte dropped to keep a canonical 248-bit field element).
+2. Build the witness and generate the Groth16 proof.
+3. Serialize the proof / verification key and compare the returned public signals with `buildAllowlistPublicInputs` or `buildAuctionPublicInputs`.
+4. Submit the proof, exact public inputs and authenticated claimant / winner to Soroban.
+
+Persistent auction and nullifier records are extended to a long TTL, but Soroban storage still requires periodic TTL maintenance. Operators must run a keeper before expiry; do not assume persistent entries are permanent.
