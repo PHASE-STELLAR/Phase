@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback, useRef } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { useRouter } from "next/navigation"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { useLang } from "@/components/lang-context"
@@ -12,6 +12,7 @@ import { SearchTab, type SearchCopy } from "@/components/profile/search-tab"
 import { OffersTab, type OffersTabCopy } from "@/components/profile/offers-tab"
 import { AchievementsTab, type AchievementsTabCopy } from "@/components/profile/achievements-tab"
 import { getProfileCopy } from "@/components/profile/profile-copy"
+import { AvatarPicker } from "@/components/profile/avatar-picker"
 
 type NftItem = {
   tokenId: number
@@ -60,7 +61,6 @@ export function ProfilePanel({ open, onOpenChange, address, disconnect }: Profil
   const [avatarSelectorOpen, setAvatarSelectorOpen] = useState(false)
   const [savingAvatar, setSavingAvatar] = useState(false)
   const [qrDialogOpen, setQrDialogOpen] = useState(false)
-  const selectorRef = useRef<HTMLDivElement>(null)
 
   const t = getProfileCopy(lang)
 
@@ -109,18 +109,6 @@ export function ProfilePanel({ open, onOpenChange, address, disconnect }: Profil
     void loadNfts()
     void loadWorlds()
   }, [open, address, loadProfile, loadNfts, loadWorlds])
-
-  // Close avatar selector on click outside
-  useEffect(() => {
-    if (!avatarSelectorOpen) return
-    function handleClickOutside(e: MouseEvent) {
-      if (selectorRef.current && !selectorRef.current.contains(e.target as Node)) {
-        setAvatarSelectorOpen(false)
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside)
-    return () => document.removeEventListener("mousedown", handleClickOutside)
-  }, [avatarSelectorOpen])
 
   async function handleSave() {
     setSaving(true)
@@ -270,55 +258,7 @@ export function ProfilePanel({ open, onOpenChange, address, disconnect }: Profil
         </div>
 
         {/* ── Avatar Selector ── */}
-        {avatarSelectorOpen && nfts.length > 0 && (
-          <div
-            ref={selectorRef}
-            className="px-5 py-3 border-b border-violet-800/20 bg-violet-950/20"
-          >
-            <p className="font-mono text-[10px] text-violet-400 mb-2">{chooseAvatarText}</p>
-            <div className="grid grid-cols-4 gap-2">
-              {nfts.map((nft) => {
-                const isSelected = profile.avatar_token_id === nft.tokenId
-                return (
-                  <button
-                    key={nft.tokenId}
-                    type="button"
-                    onClick={() => handleSelectAvatar(nft.tokenId)}
-                    disabled={savingAvatar}
-                    className={`aspect-square overflow-hidden border-2 transition-colors ${
-                      isSelected
-                        ? "border-[#7c3aed]"
-                        : "border-zinc-800 hover:border-violet-700/50"
-                    }`}
-                  >
-                    {nft.image ? (
-                      <img
-                        src={nft.image}
-                        alt={nft.name}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="h-full w-full flex items-center justify-center bg-zinc-900">
-                        <span className="font-mono text-[8px] text-zinc-700">#{nft.tokenId}</span>
-                      </div>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-            <div className="flex justify-center mt-3">
-              <button
-                type="button"
-                onClick={() => handleSelectAvatar(null)}
-                disabled={savingAvatar || profile.avatar_token_id === undefined}
-                className="font-mono text-[8px] uppercase tracking-widest text-zinc-600 hover:text-violet-400 transition-colors disabled:opacity-50"
-              >
-                {resetText}
-              </button>
-            </div>
-          </div>
-        )}
-
+        <AvatarPicker open={avatarSelectorOpen} items={nfts} selectedTokenId={profile.avatar_token_id} saving={savingAvatar} chooseText={chooseAvatarText} resetText={resetText} onSelect={(tokenId) => void handleSelectAvatar(tokenId)} onClose={() => setAvatarSelectorOpen(false)} />
         {/* ── Stats 2×2 ── */}
         <div className="grid grid-cols-2 gap-px bg-violet-800/10 border-b border-violet-800/20">
           {[
