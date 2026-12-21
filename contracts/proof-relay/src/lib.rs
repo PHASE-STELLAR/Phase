@@ -8,7 +8,7 @@ use soroban_sdk::{
 mod test;
 
 const TTL_THRESHOLD: u32 = 1_000;
-const TTL_EXTEND_TO: u32 = 10_000;
+const TTL_EXTEND_TO: u32 = 6_000_000;
 const DOMAIN: &[u8] = b"PHASE_PROOF_RELAY_V1";
 
 #[contracterror]
