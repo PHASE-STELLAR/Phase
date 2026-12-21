@@ -23,9 +23,11 @@ template SealedAuction(n) {
     component winnerBidBits = Num2Bits(64);
     winnerBidBits.in <== winnerBid;
 
-    signal activeSum;
-    activeSum <== 0;
     signal winnerSelections[n];
+    signal activePrefix[n + 1];
+    signal winnerPrefix[n + 1];
+    activePrefix[0] <== 0;
+    winnerPrefix[0] <== 0;
     component commitmentHash[n];
     component collateralRange[n];
     component winnerRange[n];
@@ -38,10 +40,11 @@ template SealedAuction(n) {
         component collateralBits = Num2Bits(64);
         collateralBits.in <== collateral[i];
 
-        commitmentHash[i] = Poseidon(3);
+        commitmentHash[i] = Poseidon(4);
         commitmentHash[i].inputs[0] <== bids[i];
         commitmentHash[i].inputs[1] <== salts[i];
         commitmentHash[i].inputs[2] <== bidderHashes[i];
+        commitmentHash[i].inputs[3] <== auctionId;
 
         active[i] * (commitmentHash[i].out - commitments[i]) === 0;
         (1 - active[i]) * commitments[i] === 0;
@@ -64,16 +67,12 @@ template SealedAuction(n) {
         selected[i].out * (1 - active[i]) === 0;
         selected[i].out * (bids[i] - winnerBid) === 0;
         selected[i].out * (bidderHashes[i] - winnerHash) === 0;
+        activePrefix[i + 1] <== activePrefix[i] + active[i];
+        winnerPrefix[i + 1] <== winnerPrefix[i] + winnerSelections[i];
     }
 
-    var sumActive = 0;
-    var sumWinners = 0;
-    for (var j = 0; j < n; j++) {
-        sumActive += active[j];
-        sumWinners += winnerSelections[j];
-    }
-    sumActive === bidCount;
-    sumWinners === 1;
+    activePrefix[n] === bidCount;
+    winnerPrefix[n] === 1;
 }
 
 component main {public [auctionId, bidCount, winnerIndex, winnerBid, winnerHash, commitments, collateral, active]} = SealedAuction(16);
