@@ -25,7 +25,7 @@ export function FaucetRewardsView({
   showLiquidityLane: boolean; showMissionChain: boolean; missionsOpen: boolean;
   setMissionsOpen: Dispatch<SetStateAction<boolean>>; missionClaimedCount: number; missionReadyCount: number;
   nftCollectBusy: boolean; handleFreighterNftCollect: () => void | Promise<void>; showHeader: boolean;
-  helpModal: ReactNode; rewardButton: (reward: RewardType, title: string, description: string, state?: RewardState) => ReactNode;
+  helpModal: ReactNode; rewardButton: (reward: RewardType, title: string, description: string, state: RewardState | undefined) => ReactNode;
 }) {
   return (
     <section
