@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -670,61 +671,98 @@ function ensureOfferColumns(conn: DatabaseSync): void {
  * schema on first use. Safe to call from any request handler; `node:sqlite`
  * serializes access on a single connection per process.
  */
-export function getDb(): DatabaseSync {
-  if (db) return db;
+const SQLITE_SCHEMA_VERSION = 1
 
-  const dbPath = serverDataJsonPath("sqliteDb");
-  mkdirSync(path.dirname(dbPath), { recursive: true });
+function addColumnIfMissing(conn: DatabaseSync, table: string, column: string, ddl: string): void {
+  const existing = new Set(
+    (conn.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name),
+  )
+  if (!existing.has(column)) conn.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl};`)
+}
 
-  db = new DatabaseSync(dbPath);
-  let migrationStarted = false;
+function migrationChecksum(): string {
+  return createHash("sha256")
+    .update(SCHEMA)
+    .update(JSON.stringify({ listing: LISTING_COLUMNS, offer: OFFER_COLUMNS }))
+    .update("signals.signature_verified;signal_replies.signature_verified;signals.version;signals.version<=0=>1")
+    .digest("hex")
+}
+
+/**
+ * Applies the legacy schema exactly once. Existing installations are treated as
+ * version 0 and upgraded transactionally; subsequent getDb() calls only read
+ * PRAGMA user_version and the migration ledger.
+ */
+function runSqliteMigrations(conn: DatabaseSync): void {
+  const currentVersion = Number(
+    (conn.prepare("PRAGMA user_version").get() as { user_version: number }).user_version,
+  )
+  if (currentVersion > SQLITE_SCHEMA_VERSION) {
+    throw new Error(`SQLite schema version ${currentVersion} is newer than this application supports (${SQLITE_SCHEMA_VERSION}).`)
+  }
+
+  if (currentVersion === SQLITE_SCHEMA_VERSION) {
+    const applied = conn.prepare(
+      "SELECT checksum FROM schema_migrations WHERE version = ?",
+    ).get(SQLITE_SCHEMA_VERSION) as { checksum: string } | undefined
+    if (!applied || applied.checksum !== migrationChecksum()) {
+      throw new Error("SQLite migration ledger is missing or its checksum does not match the applied schema.")
+    }
+    return
+  }
+
+  conn.exec("BEGIN IMMEDIATE;")
   try {
-    db.exec("PRAGMA busy_timeout = 5000;");
-    db.exec("PRAGMA journal_mode = WAL;");
-    db.exec("PRAGMA foreign_keys = ON;");
-    db.exec("BEGIN IMMEDIATE;");
-    migrationStarted = true;
-    db.exec(SCHEMA);
-    db.exec("DROP INDEX IF EXISTS idx_buyback_burn_epoch;");
-    ensureListingColumns(db);
-    ensureOfferColumns(db);
-    // Idempotent migration for databases created before signature_verified existed.
-    try {
-      db.exec(
-        "ALTER TABLE signals ADD COLUMN signature_verified INTEGER NOT NULL DEFAULT 0;",
+    conn.exec(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        checksum TEXT NOT NULL,
+        applied_at INTEGER NOT NULL
       );
-    } catch {
-      // Column already present — no-op.
-    }
-    try {
-      db.exec(
-        "ALTER TABLE signal_replies ADD COLUMN signature_verified INTEGER NOT NULL DEFAULT 0;",
-      );
-    } catch {
-      // Column already present — no-op.
-    }
-    try {
-      db.exec(
-        "ALTER TABLE signals ADD COLUMN version INTEGER NOT NULL DEFAULT 1;",
-      );
-    } catch {
-      // Column already present — no-op.
-    }
-    // The version column originally defaulted to 0, but every consumer of it
-    // (ETag, If-Match, parent_version) treats 0 as invalid, so a signal that had
-    // never been edited or upvoted could not be replied to. Normalize the
-    // sentinel to the same 1-based origin new rows get.
-    db.exec("UPDATE signals SET version = 1 WHERE version <= 0;");
-    db.exec("COMMIT;");
-    return db;
+    `)
+    conn.exec(SCHEMA)
+    ensureListingColumns(conn)
+    ensureOfferColumns(conn)
+    addColumnIfMissing(conn, "signals", "signature_verified", "signature_verified INTEGER NOT NULL DEFAULT 0")
+    addColumnIfMissing(conn, "signal_replies", "signature_verified", "signature_verified INTEGER NOT NULL DEFAULT 0")
+    addColumnIfMissing(conn, "signals", "version", "version INTEGER NOT NULL DEFAULT 1")
+    // One-time data repair belongs to this migration, never to warm startup.
+    conn.exec("UPDATE signals SET version = 1 WHERE version <= 0;")
+    conn.prepare(
+      "INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)",
+    ).run(SQLITE_SCHEMA_VERSION, "initial-schema-and-legacy-upgrades", migrationChecksum(), Date.now())
+    conn.exec(`PRAGMA user_version = ${SQLITE_SCHEMA_VERSION};`)
+    conn.exec("COMMIT;")
   } catch (error) {
-    if (migrationStarted) db.exec("ROLLBACK;");
-    db.close();
-    db = null;
-    throw error;
+    conn.exec("ROLLBACK;")
+    throw error
   }
 }
 
+/**
+ * Returns the process-wide SQLite connection, creating and migrating the
+ * schema on first use. Warm calls do no schema DDL or data backfills.
+ */
+export function getDb(): DatabaseSync {
+  if (db) return db
+
+  const dbPath = serverDataJsonPath("sqliteDb")
+  mkdirSync(path.dirname(dbPath), { recursive: true })
+
+  const connection = new DatabaseSync(dbPath)
+  try {
+    connection.exec("PRAGMA busy_timeout = 5000;")
+    connection.exec("PRAGMA journal_mode = WAL;")
+    connection.exec("PRAGMA foreign_keys = ON;")
+    runSqliteMigrations(connection)
+    db = connection
+    return connection
+  } catch (error) {
+    connection.close()
+    throw error
+  }
+}
 /** Test-only: drop the cached connection so a fresh one is opened next call. */
 export function resetDbForTests(): void {
   db?.close();
