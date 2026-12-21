@@ -107,7 +107,7 @@ function migrationChecksum(): string {
  * version 0 and upgraded transactionally; subsequent getDb() calls only read
  * PRAGMA user_version and the migration ledger.
  */
-function runSqliteMigrations(conn: DatabaseSync): void {
+export function runSqliteMigrations(conn: DatabaseSync): void {
   const currentVersion = Number(
     (conn.prepare("PRAGMA user_version").get() as { user_version: number }).user_version,
   )
