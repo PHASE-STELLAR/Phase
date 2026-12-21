@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto"
 import type { NextRequest } from "next/server"
+import { incSecurityCounter } from "@/lib/security-counters"
 
 export type AdminAuthScheme = "x-admin-key" | "bearer"
 export type AdminAuthorization = {
@@ -19,6 +20,7 @@ export function authorizeAdminRequest(request: NextRequest): AdminAuthorization 
   const phaseKey = process.env.PHASE_ADMIN_KEY?.trim() ?? ""
   const apiToken = process.env.ADMIN_API_TOKEN?.trim() ?? ""
   if (!phaseKey && !apiToken) {
+    incSecurityCounter("admin_unauthorized_access")
     return { status: "unconfigured", operatorId: null, authScheme: null }
   }
 
@@ -28,6 +30,7 @@ export function authorizeAdminRequest(request: NextRequest): AdminAuthorization 
   const keyOk = Boolean(phaseKey && headerKey && matchesSecret(headerKey, phaseKey))
   const bearerOk = Boolean(apiToken && bearer && matchesSecret(bearer, apiToken))
   if (!keyOk && !bearerOk) {
+    incSecurityCounter("admin_unauthorized_access")
     return { status: "denied", operatorId: null, authScheme: null }
   }
 
