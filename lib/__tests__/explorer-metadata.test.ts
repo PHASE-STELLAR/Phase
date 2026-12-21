@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { NextRequest } from "next/server"
+import { createHash } from "node:crypto"
 import {
   clearExplorerMetadataCacheForTests,
   computeExplorerMetadataDigest,
@@ -20,6 +21,23 @@ afterEach(() => {
 })
 
 describe("phase-250 explorer metadata integration (#701)", () => {
+
+  it("uses the same length-prefixed big-endian digest encoding as Soroban", () => {
+    const input = { collectionId: 258, name: "Phase Ω", externalUrl: "https://phase.example/é" }
+    const name = Buffer.from(input.name, "utf8")
+    const url = Buffer.from(input.externalUrl, "utf8")
+    const id = Buffer.alloc(8)
+    id.writeBigUInt64BE(258n)
+    const nameLength = Buffer.alloc(4)
+    nameLength.writeUInt32BE(name.length)
+    const urlLength = Buffer.alloc(4)
+    urlLength.writeUInt32BE(url.length)
+    const expected = createHash("sha256")
+      .update(Buffer.concat([id, nameLength, name, urlLength, url]))
+      .digest("hex")
+    expect(computeExplorerMetadataDigest(input)).toBe(expected)
+  })
+
   it("hides badge and returns 404 when phase-250 flag is off", async () => {
     const adapter = vi.fn()
     const result = await fetchExplorerMetadata(1, undefined, { adapter })
