@@ -59,10 +59,8 @@ export async function GET(
   if (!isFeatureEnabled("phase-91")) {
     return NextResponse.json({ error: "Moderation audit is disabled" }, { status: 404 })
   }
-  const adminKey = process.env.PHASE_ADMIN_KEY?.trim()
-  if (adminKey && request.headers.get("x-admin-key")?.trim() !== adminKey) {
-    return NextResponse.json({ error: "Unauthorized." }, { status: 401 })
-  }
+  const authResponse = adminAuthorizationResponse(request)
+  if (authResponse) return authResponse
   const { id } = await params
   const events = await getModerationAuditEvents(id)
   return NextResponse.json({ events })
@@ -83,13 +81,8 @@ export async function POST(
     return NextResponse.json({ error: "Moderation is disabled (set NEXT_PUBLIC_FEATURE_PHASE_113=1)" }, { status: 404 })
   }
 
-  const adminKey = process.env.PHASE_ADMIN_KEY?.trim()
-  if (adminKey) {
-    const provided = request.headers.get("x-admin-key")?.trim()
-    if (provided !== adminKey) {
-      return NextResponse.json({ error: "Unauthorized." }, { status: 401 })
-    }
-  }
+  const authResponse = adminAuthorizationResponse(request)
+  if (authResponse) return authResponse
 
   const { id } = await params
   let body: ModerateBody
