@@ -1,7 +1,5 @@
 export type RewardType = "genesis" | "daily" | "quest_connect_wallet" | "quest_first_collection" | "quest_first_settle"
 
-export type RewardType = "genesis" | "daily" | "quest_connect_wallet" | "quest_first_collection" | "quest_first_settle"
-
 export type RewardState = {
   claimable: boolean
   claimedAt: number | null
