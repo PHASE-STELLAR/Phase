@@ -1,8 +1,6 @@
-import { timingSafeEqual } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server"
 import { authorizeAdminRequest } from "@/lib/admin-key";
-import { checkAdminKey } from "@/lib/admin-key";
 import {
   ALL_FEATURE_FLAGS,
   FeatureFlagOpsError,
@@ -32,14 +30,7 @@ export const dynamic = "force-dynamic";
 type FlagOpsStore = Record<string, FeatureFlagRule>;
 
 function isAuthorizedAdmin(req: NextRequest): boolean {
-  if (checkAdminKey(req) === "ok") return true;
-  const adminToken = process.env.ADMIN_API_TOKEN?.trim();
-  const authHeader = req.headers.get("authorization");
-  if (!adminToken || !authHeader?.startsWith("Bearer ")) return false;
-  const provided = authHeader.slice(7).trim();
-  const a = Buffer.from(provided, "utf8");
-  const b = Buffer.from(adminToken, "utf8");
-  return a.length === b.length && timingSafeEqual(a, b);
+  return authorizeAdminRequest(req).status === "ok"
 }
 
 function getOperatorIdentity(req: NextRequest): string {
