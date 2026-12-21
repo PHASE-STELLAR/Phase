@@ -41,6 +41,14 @@ export function authorizeAdminRequest(request: NextRequest): AdminAuthorization 
   }
 }
 
+export function adminAuthorizationFailure(request: NextRequest): { status: 401 | 503; error: string } | null {
+  const authorization = authorizeAdminRequest(request)
+  if (authorization.status === "ok") return null
+  return authorization.status === "unconfigured"
+    ? { status: 503, error: "Admin authorization is not configured." }
+    : { status: 401, error: "Unauthorized." }
+}
+
 export function checkAdminKey(request: NextRequest): "ok" | "unconfigured" | "denied" {
   return authorizeAdminRequest(request).status
 }
