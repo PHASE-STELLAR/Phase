@@ -42,7 +42,10 @@ export function ProfileTabs({ tab, onTabChange, address, nfts, nftsLoading, t, l
           <div className="grid grid-cols-3 gap-2">
             {nfts.map((nft) => <div key={nft.tokenId} className="group flex flex-col gap-1">
               <div className="aspect-square overflow-hidden border border-zinc-800 bg-zinc-900 group-hover:border-violet-700/50 transition-colors">
-                {nft.image ? <img src={nft.image} alt={nft.name} className="h-full w-full object-cover" /> : <div className="h-full w-full flex items-center justify-center"><span className="font-mono text-[8px] text-zinc-700">#{nft.tokenId}</span></div>}
+                {nft.image ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={nft.image} alt={nft.name} className="h-full w-full object-cover" />
+            ) : <div className="h-full w-full flex items-center justify-center"><span className="font-mono text-[8px] text-zinc-700">#{nft.tokenId}</span></div>}
               </div>
               <p className="font-mono text-[8px] text-zinc-600 truncate leading-tight">{nft.name}</p>
             </div>)}
