@@ -1105,3 +1105,9 @@ The proof-relay adapter now builds and submits Soroban transactions for `submit_
 ## SQLite versioned migrations
 
 The SQLite schema is defined by `lib/db/migrations/001_initial.ts` and applied by `runSqliteMigrations` in `lib/sqlite-db.ts`. The runner records the applied version in `PRAGMA user_version` and a `schema_migrations` ledger containing the migration name, SHA-256 checksum, and application timestamp. Warm startup checks the version and checksum without re-running DDL or data backfills. Legacy column additions and the signal-version normalization execute transactionally during the initial migration. Failures roll back and propagate to the caller; they are not swallowed. `schema_migrations` is internal metadata and is excluded from SQLite/Postgres table parity checks.
+
+## Soroban contract metadata and interface guardrails
+
+The four primary Soroban crates publish SEP-0046 contract metadata from Rust with the SDK `contractmeta!` macro. Entries include the SEP-0047 discovery claim, contract name/version/role, protocol version, the embedded `contractspecv0` interface section, and the repository URI. These entries are descriptive claims; consumers should verify the actual contract interface.
+
+The contract CI job inspects the compiled WASM metadata, compares the XDR interface against the PR base for the four primary contracts, and runs `wasm-opt -Oz` before enforcing a 64 KiB optimized-WASM budget. An intentional interface change therefore requires an explicit review rather than silently changing the published ABI.
