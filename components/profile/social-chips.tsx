@@ -3,13 +3,13 @@
 import { useState } from "react"
 
 export type ProfileSocials = {
-  display_name?: string
-  twitter?: string
-  discord?: string
-  telegram?: string
+  display_name?: string | null
+  twitter?: string | null
+  discord?: string | null
+  telegram?: string | null
 }
 
-type ProfileData = ProfileSocials & {
+export type ProfileData = ProfileSocials & {
   avatar_token_id?: number
   avatar_image_url?: string
   version?: number
