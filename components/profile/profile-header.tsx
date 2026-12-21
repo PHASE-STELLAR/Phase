@@ -11,7 +11,7 @@ type NftItem = { tokenId: number; name: string; image?: string; collectionId?: n
 
 export function ProfileHeader({ address, profile, t, lang, copied, onCopy, onQrOpen, nfts, nftsLoading, worldsCount, avatarSelectorOpen, onAvatarSelectorOpen, savingAvatar, chooseAvatarText, resetText, onSelectAvatar }: {
   address: string
-  profile: { avatar_token_id?: number; display_name?: string; completeness?: { score: number } }
+  profile: { avatar_token_id?: number; display_name?: string | null; completeness?: { score: number } }
   t: Copy
   lang: string
   copied: boolean
@@ -31,7 +31,7 @@ export function ProfileHeader({ address, profile, t, lang, copied, onCopy, onQrO
     <>
       <div className="px-5 pt-5 pb-4 border-b border-violet-800/20 flex items-start gap-3">
         <button type="button" onClick={() => onAvatarSelectorOpen(!avatarSelectorOpen)} disabled={nfts.length === 0} className="shrink-0 rounded-full border border-violet-700/40 hover:border-violet-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-          <WalletAvatar key={profile.avatar_token_id ?? "no-avatar"} wallet={address} displayName={profile.display_name} size={40} />
+          <WalletAvatar key={profile.avatar_token_id ?? "no-avatar"} wallet={address} displayName={profile.display_name ?? undefined} size={40} />
         </button>
         <div className="min-w-0 flex-1 pt-0.5">
           <div className="flex items-center gap-2 mb-0.5">
