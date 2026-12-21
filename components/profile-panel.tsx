@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { useLang } from "@/components/lang-context"
 import { QrCodeDialog } from "./qr-code-dialog"
-import { SocialChips } from "@/components/profile/social-chips"
 import { SearchTab } from "@/components/profile/search-tab"
 import { OffersTab } from "@/components/profile/offers-tab"
 import { AchievementsTab } from "@/components/profile/achievements-tab"
@@ -138,13 +137,6 @@ export function ProfilePanel({ open, onOpenChange, address, disconnect }: Profil
     { id: "offers", label: t.offers },
     { id: "achievements", label: t.achievements },
     { id: "search", label: t.search },
-  ]
-
-  const SOCIAL_FIELDS = [
-    { key: "display_name" as const, label: t.displayName, ph: t.placeholder.displayName },
-    { key: "twitter" as const, label: t.twitter, ph: t.placeholder.twitter },
-    { key: "discord" as const, label: t.discord, ph: t.placeholder.discord },
-    { key: "telegram" as const, label: t.telegram, ph: t.placeholder.telegram },
   ]
 
   async function handleSelectAvatar(tokenId: number | null) {
