@@ -349,3 +349,6 @@ auto-refill halt plus `faucetPending` mid-poll idempotency.
 - **Contracts**: all four crates are in the CI matrix; `cargo-mutants` runs
   weekly against the auth and fee-accounting paths. See `docs/TECHNICAL.md` §35.
 
+## SQLite schema migrations
+
+SQLite schema changes are applied through the versioned runner in `lib/sqlite-db.ts`. The initial schema is stored in `lib/db/migrations/001_initial.ts`; successful application is recorded in both `PRAGMA user_version` and `schema_migrations` with a SHA-256 checksum. A warm database only reads the schema version and checksum. Legacy additive columns and the one-time signal-version backfill run inside the initial migration transaction; migration errors are surfaced and rolled back rather than swallowed. The migration ledger is excluded from application-table parity comparisons.
