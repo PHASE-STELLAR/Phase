@@ -22,6 +22,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+        with:
+          fetch-depth: 0
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@1482605baf623e32c63c0a08c08fd64b7a72dd25 # stable
         with:
@@ -36,6 +38,39 @@ jobs:
       - name: Compile release WASM
         working-directory: contracts/${{ matrix.crate }}
         run: cargo build --target wasm32-unknown-unknown --release
+      - name: Install Stellar CLI for ABI inspection
+        if: github.event_name == 'pull_request' && contains(fromJSON('["mock-token","phase-protocol","explorer-metadata","proof-relay"]'), matrix.crate)
+        run: cargo install --locked stellar-cli --version 23.0.0
+      - name: Reject unreviewed contract ABI changes
+        if: github.event_name == 'pull_request' && contains(fromJSON('["mock-token","phase-protocol","explorer-metadata","proof-relay"]'), matrix.crate)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CRATE: ${{ matrix.crate }}
+        run: |
+          set -euo pipefail
+          case "$CRATE" in
+            mock-token) wasm_name="mock_token.wasm" ;;
+            phase-protocol) wasm_name="phase_protocol.wasm" ;;
+            explorer-metadata) wasm_name="phase_explorer_metadata.wasm" ;;
+            proof-relay) wasm_name="phase_proof_relay.wasm" ;;
+            *) echo "Unsupported ABI crate: $CRATE" >&2; exit 1 ;;
+          esac
+          base_dir="$RUNNER_TEMP/phase-abi-base-$CRATE"
+          base_target="$RUNNER_TEMP/phase-abi-target-$CRATE"
+          git worktree add --detach "$base_dir" "$BASE_SHA"
+          CARGO_TARGET_DIR="$base_target" cargo build --manifest-path "$base_dir/contracts/$CRATE/Cargo.toml" --target wasm32-unknown-unknown --release
+          base_wasm="$base_target/wasm32-unknown-unknown/release/$wasm_name"
+          head_wasm="contracts/$CRATE/target/wasm32-unknown-unknown/release/$wasm_name"
+          test -s "$base_wasm"
+          test -s "$head_wasm"
+          stellar contract info interface --wasm "$base_wasm" --output xdr-base64 > "$RUNNER_TEMP/$CRATE-base-abi.xdr"
+          stellar contract info interface --wasm "$head_wasm" --output xdr-base64 > "$RUNNER_TEMP/$CRATE-head-abi.xdr"
+          if ! cmp -s "$RUNNER_TEMP/$CRATE-base-abi.xdr" "$RUNNER_TEMP/$CRATE-head-abi.xdr"; then
+            echo "::error::Contract ABI changed for $CRATE. Review the interface diff and update the approved baseline intentionally."
+            diff -u "$RUNNER_TEMP/$CRATE-base-abi.xdr" "$RUNNER_TEMP/$CRATE-head-abi.xdr" || true
+            exit 1
+          fi
+          git worktree remove --force "$base_dir"
       - name: Install wasm-opt
         run: |
           sudo apt-get update
