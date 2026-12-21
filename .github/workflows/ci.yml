@@ -112,7 +112,7 @@ jobs:
           fi
           for wasm in "${wasm_files[@]}"; do
             optimized="${wasm%.wasm}.optimized.wasm"
-            wasm-opt -Oz "$wasm" -o "$optimized"
+            wasm-opt -Oz --keep-custom-section=contractspecv0 --keep-custom-section=contractmetav0 --keep-custom-section=contractenvmetav0 "$wasm" -o "$optimized"
             size=$(stat -c '%s' "$optimized")
             echo "$(basename "$wasm"): $size bytes (budget: $WASM_BUDGET_BYTES)"
             if [ "$size" -gt "$WASM_BUDGET_BYTES" ]; then
