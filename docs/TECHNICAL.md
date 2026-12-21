@@ -1092,3 +1092,12 @@ NestJS class inside its header comment (commit 4151e24), which broke parsing;
 of the tree. With the file restored, `tsc` reports 193 pre-existing type errors
 on `main` that were hidden behind it; this change adds none.
 
+
+## 37. Security hardening and token-bound vaults (#789, #790, #792)
+
+- **Proof relay:** validator identities are explicitly paired with Ed25519 public keys. Attestations carry a signer identity and 64-byte signature; the contract verifies signatures over a SHA-256 digest domain-separated by the relay contract address and Stellar network ID, message ID, source chain, per-chain nonce and payload. Proof records and nonce counters use persistent storage with TTL extension. Repeated initialization and duplicate signers are rejected.
+- **Explorer metadata:** collection records are persistent and TTL-extended. The original creator remains immutable; only that creator or the configured admin can update a record. Metadata changes clear verification. The contract stores a SHA-256 digest over a documented binary encoding and an update timestamp.
+- **Token-bound vault:** `contracts/token-bound-vault` contains a deterministic factory and per-NFT account. The account resolves `owner_of_u64` at execution time, requires that owner's authorization, and guards re-entry. Configure the factory address on `phase-protocol` with `set_token_bound_vault_factory`; once configured, NFT transfers to their own deterministic vault are rejected. The vault exposes a read-only SEP-41/SAC-style asset balance query.
+- **ZK dependency correction (#791):** Soroban SDK 22/23 does not expose the BN254 pairing/MSM and Poseidon host APIs assumed by the issue. Those APIs were introduced in Protocol 25 / SDK 25. A production verifier therefore needs a separately versioned SDK 25+ crate, a specified circuit and trusted verification key, and network protocol support. Do not treat a commitment/reveal flow or a Merkle hash helper as a zero-knowledge proof verifier.
+
+The RPC adapters in `lib/proof-relay.ts` and `lib/explorer-metadata.ts` still require their contract-read / transaction-submission adapters to be wired to real Soroban XDR and RPC flows before production use. CI must be green before merge; this document is not a substitute for that run.
