@@ -1,6 +1,6 @@
 import { serverLog } from "@/lib/server-logger"
 import { NextRequest, NextResponse } from "next/server"
-import { authorizeAdminRequest } from "@/lib/admin-key"
+import { adminAuthorizationFailure } from "@/lib/admin-key"
 import { isPhase215Enabled } from "@/lib/webhook-subscriptions"
 import {
   createSubscription,
@@ -22,20 +22,19 @@ import {
 
 export const dynamic = "force-dynamic"
 
-function validateAdminAuth(req: NextRequest): boolean {
-  return authorizeAdminRequest(req).status === "ok"
+function validateAdminAuth(req: NextRequest): NextResponse | null {
+  const failure = adminAuthorizationFailure(req)
+  return failure
+    ? NextResponse.json({ error: failure.error }, { status: failure.status })
+    : null
 }
 
 export async function GET(req: NextRequest) {
   if (!isPhase215Enabled()) {
     return NextResponse.json({ error: "Not found" }, { status: 404 })
   }
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 },
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   const subscriptions = await listSubscriptions()
   return NextResponse.json({
@@ -48,12 +47,8 @@ export async function POST(req: NextRequest) {
   if (!isPhase215Enabled()) {
     return NextResponse.json({ error: "Not found" }, { status: 404 })
   }
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 },
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   let body: { url?: unknown; events?: unknown }
   try {
