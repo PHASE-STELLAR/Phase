@@ -4,7 +4,7 @@ import { SocialChips } from "@/components/profile/social-chips"
 import type { getProfileCopy } from "@/components/profile/profile-copy"
 
 type Copy = ReturnType<typeof getProfileCopy>
-type ProfileSocials = { display_name?: string; twitter?: string; discord?: string; telegram?: string }
+type ProfileSocials = { display_name?: string | null; twitter?: string | null; discord?: string | null; telegram?: string | null }
 type SocialField = keyof ProfileSocials
 
 export function ProfileSocialSection({ profile, form, editing, saving, saveMsg, t, onEdit, onSave, onCancel, onChange }: {
