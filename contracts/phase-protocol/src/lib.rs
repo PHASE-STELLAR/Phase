@@ -90,6 +90,26 @@ pub struct PaymentRecord {
     pub timestamp: u64,
 }
 
+/// Additive, replay-resistant x402 v1 invoice state. Legacy PaymentRecord storage is untouched.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SecureX402Invoice {
+    pub invoice_id: u32,
+    pub amount: i128,
+    pub token: Address,
+    pub payer: Address,
+    pub collection_id: u64,
+    pub expires_at: u64,
+    /// 0=Created, 1=Authorized, 2=Settled.
+    pub state: u32,
+    pub signature: Option<BytesN<64>>,
+}
+
+const X402_INVOICE_CREATED: u32 = 0;
+const X402_INVOICE_AUTHORIZED: u32 = 1;
+const X402_INVOICE_SETTLED: u32 = 2;
+const X402_MAX_EXPIRY_SECONDS: u64 = 600;
+
 /// 95% creador, 5% tesorería protocolo (basis points implícitos 9500/500).
 const FEE_CREATOR_BP: i128 = 95;
 const FEE_DENOM: i128 = 100;
@@ -105,6 +125,9 @@ pub enum DataKey {
     AuthorizedToken,
     RequiredAmount,
     X402Payment(u32),
+    X402SecureInvoice(u32),
+    X402AuthorizationNullifier(BytesN<32>),
+    X402Facilitator,
     X402InvoiceCounter,
     DelegatedAuth(Address, u64),
     CollectionCounter,
@@ -257,6 +280,53 @@ fn u64_to_dec_string(env: &Env, mut n: u64) -> String {
         out[j] = rev[i - 1 - j];
     }
     String::from_bytes(env, &out[..i])
+}
+
+fn i128_positive_to_dec_string(env: &Env, mut n: i128) -> String {
+    if n <= 0 {
+        return String::from_str(env, "0");
+    }
+    let mut rev = [0u8; 39];
+    let mut i = 0usize;
+    while n > 0 && i < rev.len() {
+        rev[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        i += 1;
+    }
+    let mut out = [0u8; 39];
+    for j in 0..i {
+        out[j] = rev[i - 1 - j];
+    }
+    String::from_bytes(env, &out[..i])
+}
+
+fn append_canonical_invoice_field(out: &mut Bytes, value: &String) {
+    out.extend_from_slice(&value.len().to_be_bytes());
+    append_soroban_str_to_bytes(out, value);
+}
+
+/// Must match `canonicalX402InvoiceBytes` in `lib/x402-protocol.ts` byte-for-byte.
+fn secure_invoice_digest(env: &Env, invoice: &SecureX402Invoice) -> BytesN<32> {
+    let mut payload = Bytes::from_slice(env, b"PHASE_X402_INVOICE_V1\0");
+    let mut invoice_id_bytes = Bytes::from_slice(env, b"inv_");
+    let id = u64_to_dec_string(env, invoice.invoice_id as u64);
+    append_soroban_str_to_bytes(&mut invoice_id_bytes, &id);
+    let invoice_id_len = invoice_id_bytes.len() as usize;
+    let mut invoice_id_buffer = [0u8; 24];
+    invoice_id_bytes.copy_into_slice(&mut invoice_id_buffer[..invoice_id_len]);
+    let invoice_id = String::from_bytes(env, &invoice_id_buffer[..invoice_id_len]);
+    let amount = i128_positive_to_dec_string(env, invoice.amount);
+    let token = invoice.token.to_string();
+    let payer = invoice.payer.to_string();
+    let collection = u64_to_dec_string(env, invoice.collection_id);
+    let expiry = u64_to_dec_string(env, invoice.expires_at);
+    append_canonical_invoice_field(&mut payload, &invoice_id);
+    append_canonical_invoice_field(&mut payload, &amount);
+    append_canonical_invoice_field(&mut payload, &token);
+    append_canonical_invoice_field(&mut payload, &payer);
+    append_canonical_invoice_field(&mut payload, &collection);
+    append_canonical_invoice_field(&mut payload, &expiry);
+    env.crypto().sha256(&payload).to_bytes()
 }
 
 /// URI del JSON de metadata. Incluye `?c=<contract_id>` para que `/api/metadata/{id}` resuelva
@@ -1047,6 +1117,157 @@ impl PhaseProtocol {
         );
 
         Ok(true)
+    }
+
+    /// Admin-only facilitator rotation. The configured value is the raw Ed25519 public key,
+    /// not a caller-supplied identity inferred from a transaction.
+    pub fn set_facilitator(env: Env, admin: Address, facilitator: BytesN<32>) -> Result<(), PhaseError> {
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("Admin"))
+            .ok_or(PhaseError::NotAuthorized)?;
+        if stored_admin != admin || facilitator == BytesN::from_array(&env, &[0u8; 32]) {
+            return Err(PhaseError::NotAuthorized);
+        }
+        admin.require_auth();
+        env.storage().instance().set(&DataKey::X402Facilitator, &facilitator);
+        env.events().publish((Symbol::new(&env, "x402_facilitator_set"), admin), facilitator);
+        Ok(())
+    }
+
+    pub fn get_facilitator(env: Env) -> Option<BytesN<32>> {
+        env.storage().instance().get(&DataKey::X402Facilitator)
+    }
+
+    /// Creates a payer-bound invoice. `expires_at` is Unix seconds and must be within 600s.
+    pub fn create_secure_invoice(
+        env: Env,
+        payer: Address,
+        amount: i128,
+        token: Address,
+        invoice_id: u32,
+        collection_id: u64,
+        expires_at: u64,
+    ) -> Result<u32, PhaseError> {
+        payer.require_auth();
+        let authorized_token: Address = env.storage().persistent().get(&DataKey::AuthorizedToken).ok_or(PhaseError::InvalidInvoice)?;
+        let min_price = Self::required_for_collection(&env, collection_id)?;
+        let now = env.ledger().timestamp();
+        if token != authorized_token || amount < min_price || amount <= 0
+            || expires_at <= now || expires_at > now.saturating_add(X402_MAX_EXPIRY_SECONDS)
+        {
+            return Err(PhaseError::InvalidInvoice);
+        }
+        if collection_id > 0 && !env.storage().persistent().has(&DataKey::Collection(collection_id)) {
+            return Err(PhaseError::InvalidCollection);
+        }
+        if invoice_id == 0 || env.storage().persistent().has(&DataKey::X402SecureInvoice(invoice_id)) {
+            return Err(PhaseError::InvalidInvoice);
+        }
+        let invoice = SecureX402Invoice {
+            invoice_id,
+            amount,
+            token,
+            payer,
+            collection_id,
+            expires_at,
+            state: X402_INVOICE_CREATED,
+            signature: None,
+        };
+        env.storage().persistent().set(&DataKey::X402SecureInvoice(invoice_id), &invoice);
+        env.events().publish((Symbol::new(&env, "x402_invoice_created"), invoice.payer.clone()), (invoice_id, amount, expires_at));
+        Ok(invoice_id)
+    }
+
+    /// Attaches and verifies the facilitator's Ed25519 signature over the canonical digest.
+    pub fn authorize_secure_invoice(
+        env: Env,
+        invoice_id: u32,
+        signature: BytesN<64>,
+    ) -> Result<BytesN<32>, PhaseError> {
+        let mut invoice: SecureX402Invoice = env.storage().persistent()
+            .get(&DataKey::X402SecureInvoice(invoice_id)).ok_or(PhaseError::InvalidInvoice)?;
+        if invoice.state != X402_INVOICE_CREATED || env.ledger().timestamp() >= invoice.expires_at {
+            return Err(PhaseError::InvalidInvoice);
+        }
+        let facilitator: BytesN<32> = env.storage().instance()
+            .get(&DataKey::X402Facilitator).ok_or(PhaseError::NotAuthorized)?;
+        let digest = secure_invoice_digest(&env, &invoice);
+        let message = Bytes::from_array(&env, &digest.to_array());
+        env.crypto().ed25519_verify(&facilitator, &message, &signature);
+        invoice.signature = Some(signature);
+        invoice.state = X402_INVOICE_AUTHORIZED;
+        env.storage().persistent().set(&DataKey::X402SecureInvoice(invoice_id), &invoice);
+        Ok(digest)
+    }
+
+    /// Signed, expiring, single-use settlement. Soroban transaction atomicity makes the
+    /// nullifier, transfer, record, and mint roll back together on any failure.
+    pub fn settle_secure_invoice(env: Env, invoice_id: u32) -> Result<bool, PhaseError> {
+        let mut invoice: SecureX402Invoice = env.storage().persistent()
+            .get(&DataKey::X402SecureInvoice(invoice_id)).ok_or(PhaseError::InvalidInvoice)?;
+        if invoice.state != X402_INVOICE_AUTHORIZED || env.ledger().timestamp() >= invoice.expires_at {
+            return Err(PhaseError::InvalidInvoice);
+        }
+        let facilitator: BytesN<32> = env.storage().instance()
+            .get(&DataKey::X402Facilitator).ok_or(PhaseError::NotAuthorized)?;
+        let signature = invoice.signature.clone().ok_or(PhaseError::InvalidInvoice)?;
+        let digest = secure_invoice_digest(&env, &invoice);
+        let message = Bytes::from_array(&env, &digest.to_array());
+        env.crypto().ed25519_verify(&facilitator, &message, &signature);
+        let nullifier = DataKey::X402AuthorizationNullifier(digest.clone());
+        if env.storage().persistent().has(&nullifier) {
+            return Err(PhaseError::InvalidInvoice);
+        }
+        invoice.payer.require_auth();
+        let authorized_token: Address = env.storage().persistent().get(&DataKey::AuthorizedToken).ok_or(PhaseError::InvalidInvoice)?;
+        if invoice.token != authorized_token || invoice.amount < Self::required_for_collection(&env, invoice.collection_id)? {
+            return Err(PhaseError::InvalidInvoice);
+        }
+        if !env.storage().persistent().has(&DataKey::UserPhase(invoice.payer.clone(), invoice.collection_id))
+            && raffle_gates_direct_mint(&env, invoice.collection_id)
+        {
+            return Err(PhaseError::RaffleMintGated);
+        }
+        let token_client = token::Client::new(&env, &invoice.token);
+        if token_client.balance(&invoice.payer) < invoice.amount {
+            return Err(PhaseError::InsufficientBalance);
+        }
+        let contract_address = env.current_contract_address();
+        token_client.transfer(&invoice.payer, &contract_address, &invoice.amount);
+        if invoice.collection_id > 0 {
+            let settings: CollectionSettings = env.storage().persistent()
+                .get(&DataKey::Collection(invoice.collection_id)).ok_or(PhaseError::InvalidCollection)?;
+            let treasury: Address = env.storage().persistent().get(&DataKey::ProtocolTreasury).ok_or(PhaseError::SettlementFailed)?;
+            let creator_share = invoice.amount * FEE_CREATOR_BP / FEE_DENOM;
+            token_client.transfer(&contract_address, &settings.creator, &creator_share);
+            token_client.transfer(&contract_address, &treasury, &invoice.amount.saturating_sub(creator_share));
+        }
+        env.storage().persistent().set(&nullifier, &true);
+        invoice.state = X402_INVOICE_SETTLED;
+        env.storage().persistent().set(&DataKey::X402SecureInvoice(invoice_id), &invoice);
+        env.storage().persistent().set(&DataKey::X402Payment(invoice_id), &PaymentRecord {
+            invoice_id, amount: invoice.amount, token: invoice.token.clone(), payer: invoice.payer.clone(),
+            settled: true, timestamp: env.ledger().timestamp(),
+        });
+        if env.storage().persistent().has(&DataKey::UserPhase(invoice.payer.clone(), invoice.collection_id)) {
+            let key = DataKey::UserPhase(invoice.payer.clone(), invoice.collection_id);
+            let mut state: PhaseState = env.storage().persistent().get(&key).ok_or(PhaseError::InvalidInvoice)?;
+            state.energy_level_bp = state.energy_level_bp.saturating_add(ENERGY_BP_PER_SETTLE).min(ENERGY_BP_MAX);
+            env.storage().persistent().set(&key, &state);
+        } else {
+            let new_id = write_minted_phase(&env, &invoice.payer, invoice.collection_id, invoice.amount, &invoice.token);
+            env.events().publish((Symbol::new(&env, "phase_nft_minted"), invoice.payer.clone()), (new_id, invoice.amount));
+            env.events().publish((Symbol::new(&env, "phase_minted"), invoice.payer.clone()), (new_id, invoice.amount));
+            emit_indexer_mint(&env, invoice.payer.clone(), new_id);
+        }
+        env.events().publish((Symbol::new(&env, "x402_invoice_settled"), invoice.payer), (invoice_id, digest));
+        Ok(true)
+    }
+
+    pub fn get_secure_invoice(env: Env, invoice_id: u32) -> Option<SecureX402Invoice> {
+        env.storage().persistent().get(&DataKey::X402SecureInvoice(invoice_id))
     }
 
     pub fn create_invoice(env: Env, amount: i128, token: Address) -> Result<u32, PhaseError> {

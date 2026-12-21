@@ -108,7 +108,7 @@ export function buildOfficialPaymentRequirements(origin: string, amountStroops: 
   } catch { return null }
 }
 
-async function verifyOfficialX402(rawHeader: string, paymentRequirements: PaymentRequirements): Promise<boolean> {
+export async function verifyOfficialX402(rawHeader: string, paymentRequirements: PaymentRequirements): Promise<boolean> {
   let decoded: unknown
   try { decoded = decodePaymentHeader<unknown>(rawHeader) } catch { return false }
   const parsed = PaymentPayloadSchema.safeParse(decoded)
@@ -117,6 +117,62 @@ async function verifyOfficialX402(rawHeader: string, paymentRequirements: Paymen
   const { verify } = useFacilitator(facilitatorUrlConfigured ? { url: facilitatorUrlConfigured } : undefined)
   const res = await verify(parsed.data, paymentRequirements)
   return res.isValid === true
+}
+
+export async function verifyOfficialPaymentEnvelope(rawHeader: string, requirements: unknown): Promise<boolean> {
+  const parsedRequirements = PaymentRequirementsSchema.safeParse(requirements)
+  if (!parsedRequirements.success) return false
+  return verifyOfficialX402(rawHeader, parsedRequirements.data)
+}
+
+export async function verifySecureX402SettlementTx(txHash: string, invoiceId: number, payerAddress: string): Promise<boolean | null> {
+  if (!/^[a-fA-F0-9]{64}$/.test(txHash) || !Number.isInteger(invoiceId) || invoiceId < 1) return false
+  const server = new rpc.Server(RPC_URL)
+  let response: rpc.Api.GetTransactionResponse
+  try { response = await server.getTransaction(txHash) } catch { return null }
+  if (response.status === rpc.Api.GetTransactionStatus.NOT_FOUND) return null
+  if (response.status !== rpc.Api.GetTransactionStatus.SUCCESS) return false
+  try {
+    const parsed = TransactionBuilder.fromXDR(response.envelopeXdr, NETWORK_PASSPHRASE)
+    const tx = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed
+    if (comparableEd25519AccountG(String(tx.source)) !== comparableEd25519AccountG(payerAddress)) return false
+    for (const operation of tx.operations) {
+      if (operation.type !== "invokeHostFunction" || operation.func.switch().name !== "hostFunctionTypeInvokeContract") continue
+      const call = operation.func.invokeContract()
+      if (normalizeContractC(Address.fromScAddress(call.contractAddress()).toString()) !== normalizeContractC(PHASE_PROTOCOL_CONTRACT)) continue
+      if (normalizeContractFunctionName(call.functionName()) !== "settle_secure_invoice") continue
+      const args = call.args()
+      if (!args || args.length !== 1) continue
+      try { if (args[0]!.u32() === invoiceId) return true } catch { /* malformed argument */ }
+    }
+  } catch { return false }
+  return false
+}
+
+export function parseSignedSecureX402Settlement(
+  signedXdr: string,
+  invoiceId: number,
+  payerAddress: string,
+): { tx: Transaction | FeeBumpTransaction; txHash: string } | null {
+  if (!signedXdr || signedXdr.length > 200_000 || !Number.isInteger(invoiceId) || invoiceId < 1) return null
+  try {
+    const tx = TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE)
+    const inner = tx instanceof FeeBumpTransaction ? tx.innerTransaction : tx
+    if (comparableEd25519AccountG(String(inner.source)) !== comparableEd25519AccountG(payerAddress)) return null
+    const matched = inner.operations.some((operation) => {
+      if (operation.type !== "invokeHostFunction" || operation.func.switch().name !== "hostFunctionTypeInvokeContract") return false
+      const call = operation.func.invokeContract()
+      if (normalizeContractC(Address.fromScAddress(call.contractAddress()).toString()) !== normalizeContractC(PHASE_PROTOCOL_CONTRACT)) return false
+      if (normalizeContractFunctionName(call.functionName()) !== "settle_secure_invoice") return false
+      const args = call.args()
+      if (!args || args.length !== 1) return false
+      try { return args[0]!.u32() === invoiceId } catch { return false }
+    })
+    if (!matched) return null
+    return { tx, txHash: Buffer.from(tx.hash()).toString("hex") }
+  } catch {
+    return null
+  }
 }
 
 // ── on-chain settle verification ────────────────────────────────────────────

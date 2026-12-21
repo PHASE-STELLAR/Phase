@@ -336,7 +336,9 @@ export type PhaseFeatureFlag =
   | "phase-241"
   | "phase-242"
   | "phase-243"
-  | "phase-227";
+  | "phase-227"
+  | "phase-373"
+  | "phase-374";
 
 
 const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
@@ -500,6 +502,8 @@ const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
   "phase-242": ["NEXT_PUBLIC_FEATURE_PHASE_242", "FEATURE_PHASE_242"],
   "phase-243": ["NEXT_PUBLIC_FEATURE_PHASE_243", "FEATURE_PHASE_243"],
   "phase-227": ["NEXT_PUBLIC_FEATURE_PHASE_227", "FEATURE_PHASE_227"],
+  "phase-373": ["NEXT_PUBLIC_FEATURE_PHASE_373", "FEATURE_PHASE_373"],
+  "phase-374": ["NEXT_PUBLIC_FEATURE_PHASE_374", "FEATURE_PHASE_374"],
 };
 
 /** Canonical ordered list of all feature flags (fixes prior missing phase-134/135 & duplicate phase-128). */
@@ -653,6 +657,8 @@ export const ALL_FEATURE_FLAGS: readonly PhaseFeatureFlag[] = [
   "phase-242",
   "phase-243",
   "phase-227",
+  "phase-373",
+  "phase-374",
 ] as const;
 
 function isTruthy(v: string | undefined): boolean {
@@ -804,6 +810,8 @@ export function getEnabledFeatureFlags(): PhaseFeatureFlag[] {
     "phase-204",
     "phase-206",
     "phase-227",
+    "phase-373",
+    "phase-374",
   ];
 
   // Filtering is evaluated at call time, allowing runtime test overrides.

@@ -176,6 +176,14 @@ export const serverEnvSchema = z.object({
     (v) => !v || StrKey.isValidEd25519SecretSeed(v.trim()),
     { message: "ADMIN_SECRET_KEY must be a valid Stellar Secret Key (S...)" },
   ),
+  X402_FACILITATOR_SECRET: z.string().optional().refine(
+    (v) => !v || StrKey.isValidEd25519SecretSeed(v.trim()),
+    { message: "X402_FACILITATOR_SECRET must be a server-only Stellar facilitator secret key" },
+  ),
+  X402_FACILITATOR_URL: z.string().optional().refine(
+    (v) => !v || /^https:\/\//i.test(v.trim()),
+    { message: "X402_FACILITATOR_URL must use HTTPS" },
+  ),
   FAUCET_DISTRIBUTOR_SECRET_KEY: z.string().optional().refine(
     (v) => !v || StrKey.isValidEd25519SecretSeed(v.trim()),
     { message: "FAUCET_DISTRIBUTOR_SECRET_KEY must be a valid Stellar Secret Key (S...)" },
@@ -255,6 +263,14 @@ export function validateServerEnv(rawEnv: Record<string, string | undefined> = p
 export function validatePhaseEnv(): EnvValidationResult {
   const env = process.env || {}
   const errors: EnvValidationError[] = []
+  if (isFeatureEnabled("phase-373")) {
+    if (!env.X402_FACILITATOR_SECRET?.trim()) {
+      errors.push({ variable: "X402_FACILITATOR_SECRET", issue: "missing", message: "Facilitator authorization is enabled but the facilitator key is missing.", hint: "Configure a dedicated server-only testnet facilitator key; never use a user wallet key." })
+    }
+    if (env.STELLAR_NETWORK === "mainnet") {
+      errors.push({ variable: "STELLAR_NETWORK", issue: "invalid_format", message: "The current x402 facilitator integration is testnet-only.", hint: "Keep phase-373 disabled on mainnet until a separate reviewed mainnet integration exists." })
+    }
+  }
   if (env.FEATURE_PHASE_176 === "1" || env.NEXT_PUBLIC_FEATURE_PHASE_176 === "1") {
     const mode = env.PHASE_KYC_MODE ?? "off"
     if (!["off", "mock", "live"].includes(mode) || (mode === "mock" && env.STELLAR_NETWORK === "mainnet")) {

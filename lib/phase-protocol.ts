@@ -675,6 +675,51 @@ export async function getPhaseProtocolConfigFromChain(): Promise<PhaseProtocolCh
   }
 }
 
+/** Read the facilitator directly from chain; never use a stale verification-cache entry for authorization. */
+export async function getPhaseProtocolFacilitatorFromChain(): Promise<string | null> {
+  try {
+    const native = await simulateOnce(CONTRACT_ID, "get_facilitator", [], READONLY_SIM_SOURCE_G)
+    if (!(native instanceof Uint8Array) || native.length !== 32) return null
+    return StrKey.encodeEd25519PublicKey(native)
+  } catch {
+    return null
+  }
+}
+
+export type SecureX402InvoiceOnChain = {
+  invoiceId: number
+  amount: string
+  token: string
+  payer: string
+  collection: string
+  expiresAt: number
+  state: number
+}
+
+/** Fail-closed read of the v1 invoice record; no authorization decision uses a client assertion alone. */
+export async function getSecureX402InvoiceFromChain(invoiceId: number): Promise<SecureX402InvoiceOnChain | null> {
+  try {
+    const native = await simulateOnce(CONTRACT_ID, "get_secure_invoice", [nativeToScVal(invoiceId, { type: "u32" })], READONLY_SIM_SOURCE_G)
+    if (!native || typeof native !== "object") return null
+    const value = native as Record<string, unknown>
+    const numberField = (v: unknown) => typeof v === "bigint" ? Number(v) : typeof v === "number" ? v : Number(String(v))
+    const invoice = {
+      invoiceId: numberField(value.invoice_id),
+      amount: String(value.amount),
+      token: addressLikeToString(value.token),
+      payer: addressLikeToString(value.payer),
+      collection: String(value.collection_id),
+      expiresAt: numberField(value.expires_at),
+      state: numberField(value.state),
+    }
+    if (!Number.isSafeInteger(invoice.invoiceId) || !Number.isSafeInteger(invoice.expiresAt) || !Number.isSafeInteger(invoice.state)) return null
+    if (!StrKey.isValidContract(invoice.token) || !StrKey.isValidEd25519PublicKey(invoice.payer)) return null
+    return invoice
+  } catch {
+    return null
+  }
+}
+
 /** SAC que `initiate_phase` / `settle` aceptan para este `CONTRACT_ID` (fallback: env). */
 export async function getPhaseProtocolAuthorizedTokenContractId(): Promise<string> {
   const cfg = await getPhaseProtocolConfigFromChain()
@@ -964,6 +1009,65 @@ export async function buildSettleTransaction(
     .build()
   const prepared = await prepareTransactionWithRetry(server, tx)
   return prepared.toXDR()
+}
+
+/** Client-wallet invoice creation; payer authorization remains in Freighter/Wallet Kit. */
+export async function buildCreateSecureX402InvoiceTransaction(
+  payer: string,
+  amount: string,
+  invoiceId: number,
+  collectionId: number,
+  expiresAt: number,
+) {
+  if (!StrKey.isValidEd25519PublicKey(payer) || !/^[1-9][0-9]*$/.test(amount) || !Number.isInteger(invoiceId) || invoiceId < 1 || invoiceId > 0xffff_ffff || !Number.isSafeInteger(expiresAt)) {
+    throw new Error("Invalid secure x402 invoice parameters")
+  }
+  const server = getRpc()
+  const account = await rpcGetUserSourceAccount(server, payer)
+  const token = await getPhaseProtocolAuthorizedTokenContractId()
+  const c = new Contract(CONTRACT_ID)
+  const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+    .addOperation(c.call(
+      "create_secure_invoice",
+      Address.fromString(payer).toScVal(),
+      nativeToScVal(BigInt(amount), { type: "i128" }),
+      Address.fromString(token).toScVal(),
+      nativeToScVal(invoiceId, { type: "u32" }),
+      nativeToScVal(collectionId, { type: "u64" }),
+      nativeToScVal(expiresAt, { type: "u64" }),
+    ))
+    .setTimeout(WALLET_SIGN_TX_TIMEBOUND_SEC)
+    .build()
+  return (await prepareTransactionWithRetry(server, tx)).toXDR()
+}
+
+/** Client-wallet invocation that records the facilitator signature on the stored invoice. */
+export async function buildAuthorizeSecureX402InvoiceTransaction(payer: string, invoiceId: number, signatureBase64: string) {
+  if (!StrKey.isValidEd25519PublicKey(payer) || !Number.isInteger(invoiceId) || invoiceId < 1 || invoiceId > 0xffff_ffff) throw new Error("Invalid secure x402 invoice parameters")
+  let signature: Uint8Array
+  try { signature = Uint8Array.from(atob(signatureBase64), (char) => char.charCodeAt(0)) } catch { throw new Error("Malformed facilitator signature") }
+  if (signature.length !== 64) throw new Error("Malformed facilitator signature")
+  const server = getRpc()
+  const account = await rpcGetUserSourceAccount(server, payer)
+  const c = new Contract(CONTRACT_ID)
+  const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+    .addOperation(c.call("authorize_secure_invoice", nativeToScVal(invoiceId, { type: "u32" }), xdr.ScVal.scvBytes(Buffer.from(signature))))
+    .setTimeout(WALLET_SIGN_TX_TIMEBOUND_SEC)
+    .build()
+  return (await prepareTransactionWithRetry(server, tx)).toXDR()
+}
+
+/** Client-wallet settlement transaction; no server-side user signing or payer substitution. */
+export async function buildSecureX402SettlementTransaction(payer: string, invoiceId: number) {
+  if (!StrKey.isValidEd25519PublicKey(payer) || !Number.isInteger(invoiceId) || invoiceId < 1 || invoiceId > 0xffff_ffff) throw new Error("Invalid secure x402 invoice parameters")
+  const server = getRpc()
+  const account = await rpcGetUserSourceAccount(server, payer)
+  const c = new Contract(CONTRACT_ID)
+  const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+    .addOperation(c.call("settle_secure_invoice", nativeToScVal(invoiceId, { type: "u32" })))
+    .setTimeout(WALLET_SIGN_TX_TIMEBOUND_SEC)
+    .build()
+  return (await prepareTransactionWithRetry(server, tx)).toXDR()
 }
 
 /**
