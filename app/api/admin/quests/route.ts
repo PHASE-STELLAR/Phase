@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { authorizeAdminRequest } from "@/lib/admin-key"
+import { adminAuthorizationFailure } from "@/lib/admin-key"
 import {
   getQuestRegistry,
   updateQuestDefinition,
@@ -24,8 +24,11 @@ import { ARC_LIMITS, QuestArcError, STEP_CATALOG, isQuestArcsEnabled, revokeArc 
 export const dynamic = 'force-dynamic'
 
 // Simple admin authentication - replace with proper auth in production
-function validateAdminAuth(req: NextRequest): boolean {
-  return authorizeAdminRequest(req).status === "ok"
+function validateAdminAuth(req: NextRequest): NextResponse | null {
+  const failure = adminAuthorizationFailure(req)
+  return failure
+    ? NextResponse.json({ error: failure.error }, { status: failure.status })
+    : null
 }
 
 /**
@@ -33,12 +36,8 @@ function validateAdminAuth(req: NextRequest): boolean {
  * Returns the complete quest registry
  */
 export async function GET(req: NextRequest) {
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 }
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   try {
     const registry = await getQuestRegistry()
@@ -75,12 +74,8 @@ export async function GET(req: NextRequest) {
  * Body: QuestDefinition
  */
 export async function POST(req: NextRequest) {
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 }
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   try {
     const body = (await req.json()) as QuestDefinition
@@ -107,12 +102,8 @@ export async function POST(req: NextRequest) {
  * Body: { action: "toggle" | "updateReward" | "update" | "reorder", questId?: string, ... }
  */
 export async function PATCH(req: NextRequest) {
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 }
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   try {
     const body = (await req.json()) as {
@@ -189,12 +180,8 @@ export async function PATCH(req: NextRequest) {
  * Remove a quest from the registry
  */
 export async function DELETE(req: NextRequest) {
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 }
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   try {
     // phase-147: `?arcId=` revokes a generated arc (claimed steps stay paid).
