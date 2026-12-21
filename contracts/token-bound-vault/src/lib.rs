@@ -131,6 +131,16 @@ impl TokenBoundVault {
         Ok(result)
     }
 
+    /// Read-only balance inspection for SEP-41 / SAC-style assets.
+    pub fn inspect_asset_balance(env: Env, asset_contract: Address) -> i128 {
+        let balance: i128 = env.invoke_contract(
+            &asset_contract,
+            &Symbol::new(&env, "balance"),
+            vec![&env, env.current_contract_address().into_val(&env)],
+        );
+        balance
+    }
+
     pub fn is_executing(env: Env) -> bool {
         env.storage().instance().get(&VaultKey::Executing).unwrap_or(false)
     }
