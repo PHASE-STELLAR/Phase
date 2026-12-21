@@ -163,6 +163,12 @@ export function buildAllowlistWitness(input: AllowlistWitness): Record<string, s
   if (input.siblings.length !== 20 || input.pathIndices.length !== 20) {
     throw new Error("Allowlist witness must contain exactly 20 Merkle levels.")
   }
+  for (const value of [input.collectionId, input.root, input.nullifier, input.claimantHash, input.secret, ...input.siblings]) {
+    assertFieldElement(value)
+  }
+  if (input.pathIndices.some((index) => index !== 0 && index !== 1)) {
+    throw new Error("Merkle path indices must be binary.")
+  }
   return {
     collectionId: input.collectionId.toString(),
     root: input.root.toString(),
@@ -202,6 +208,18 @@ export function buildAuctionWitness(input: {
   }
   if (!Number.isInteger(input.winnerIndex) || input.winnerIndex < 0 || input.winnerIndex >= input.bids.length) {
     throw new Error("Winner index is outside the committed bid set.")
+  }
+  const winner = input.bids[input.winnerIndex]
+  if (!winner || winner.bid !== input.winnerBid || winner.bidderHash !== input.winnerHash) {
+    throw new Error("Winner public inputs must match the selected bidder's private bid.")
+  }
+  for (const bid of input.bids) {
+    for (const value of [bid.bid, bid.salt, bid.bidderHash, bid.commitment, bid.collateral]) {
+      assertFieldElement(value)
+    }
+    if (bid.active !== 1 || bid.bid > bid.collateral || bid.collateral > (1n << 64n) - 1n) {
+      throw new Error("Each committed bid must be active, 64-bit, and within collateral.")
+    }
   }
   const padded = [...input.bids]
   while (padded.length < 16) {
