@@ -34,6 +34,7 @@ pub enum ZkError {
     TooManyBids = 14,
     InvalidWinner = 15,
     ReentrantCall = 16,
+    NotAuctionCreator = 17,
 }
 
 #[contracttype]
@@ -120,7 +121,7 @@ impl PhaseZkAuction {
         require_admin(&env)?;
         env.storage().persistent().set(&DataKey::AllowlistRoot(collection_id), &root);
         env.storage().persistent().extend_ttl(
-            &DataKey::AllowlistRoot(collection_id), TTL_THRESHOLD, TTL_EXTEND_TO,
+            &DataKey::AllowlistRoot(collection_id), TTL_THRESHOLD, LONG_TTL_EXTEND_TO,
         );
         Ok(())
     }
@@ -256,6 +257,7 @@ impl PhaseZkAuction {
         }
         let key = DataKey::Auction(auction_id);
         let mut auction: Auction = env.storage().persistent().get(&key).ok_or(ZkError::InvalidAuction)?;
+        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, LONG_TTL_EXTEND_TO);
         if auction.settled { return Err(ZkError::AuctionClosed); }
         if env.ledger().timestamp() < auction.ends_at { return Err(ZkError::AuctionNotEnded); }
         if winner_index >= auction.bids.len() || winner_bid <= 0 || winner_bid > u64::MAX as i128 {
@@ -292,6 +294,33 @@ impl PhaseZkAuction {
             (Symbol::new(&env, "auction_settled"), auction_id),
             (winner, winner_bid),
         );
+        Ok(())
+    }
+
+    /// Permissionless recovery after the auction deadline: creator can cancel and refund all collateral.
+    pub fn cancel_auction(env: Env, creator: Address, auction_id: u64) -> Result<(), ZkError> {
+        creator.require_auth();
+        if env.storage().instance().get::<DataKey, bool>(&DataKey::Executing).unwrap_or(false) {
+            return Err(ZkError::ReentrantCall);
+        }
+        let key = DataKey::Auction(auction_id);
+        let mut auction: Auction = env.storage().persistent().get(&key).ok_or(ZkError::InvalidAuction)?;
+        if auction.creator != creator { return Err(ZkError::NotAuctionCreator); }
+        if auction.settled { return Err(ZkError::AuctionClosed); }
+        if env.ledger().timestamp() < auction.ends_at { return Err(ZkError::AuctionNotEnded); }
+
+        auction.settled = true;
+        env.storage().persistent().set(&key, &auction);
+        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, LONG_TTL_EXTEND_TO);
+        env.storage().instance().set(&DataKey::Executing, &true);
+        let token = token::Client::new(&env, &auction.asset);
+        for bid in auction.bids.iter() {
+            if bid.collateral > 0 {
+                token.transfer(&env.current_contract_address(), &bid.bidder, &bid.collateral);
+            }
+        }
+        env.storage().instance().set(&DataKey::Executing, &false);
+        env.events().publish((Symbol::new(&env, "auction_cancelled"), auction_id), creator);
         Ok(())
     }
 }
