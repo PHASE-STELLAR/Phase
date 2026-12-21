@@ -34,6 +34,46 @@
 import { getDb } from "@/lib/sqlite-db"
 import { incSecurityCounter } from "@/lib/security-counters"
 
+// ── Spike 557 (phase-181): checkpoint cursors for Horizon SSE full-ingestion ──
+export type HorizonCursorKind = "transactions" | "effects" | "orderbook"
+
+export type HorizonCheckpointCursor = {
+  kind: HorizonCursorKind
+  /** Paging token returned by Horizon; "now" for the live tail. */
+  cursor: string
+  updatedAt: number
+}
+
+export function ensureHorizonCursorTable(): void {
+  const db = getDb()
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS horizon_checkpoint_cursors (
+      kind        TEXT PRIMARY KEY,
+      cursor      TEXT NOT NULL DEFAULT 'now',
+      updated_at  INTEGER NOT NULL
+    )
+  `)
+}
+
+export function getHorizonCursor(kind: HorizonCursorKind): HorizonCheckpointCursor | null {
+  ensureHorizonCursorTable()
+  const db = getDb()
+  const row = db.prepare("SELECT kind, cursor, updated_at FROM horizon_checkpoint_cursors WHERE kind = ?").get(kind) as
+    | { kind: string; cursor: string; updated_at: number }
+    | undefined
+  if (!row) return null
+  return { kind: row.kind as HorizonCursorKind, cursor: row.cursor, updatedAt: row.updated_at }
+}
+
+export function setHorizonCursor(kind: HorizonCursorKind, cursor: string): void {
+  ensureHorizonCursorTable()
+  const db = getDb()
+  db.prepare(
+    "INSERT INTO horizon_checkpoint_cursors (kind, cursor, updated_at) VALUES (?, ?, ?) ON CONFLICT(kind) DO UPDATE SET cursor = excluded.cursor, updated_at = excluded.updated_at",
+  ).run(kind, cursor, Date.now())
+}
+// ─────────────────────────────────────────────────────────────────────────────
+
 export const DEFAULT_DISTRIBUTOR_RESERVE_STROOPS = 5_000_000 // 0.5 PHASELQ
 export const DEFAULT_DISTRIBUTOR_FEE_RESERVE_STROOPS = 1_000_000 // 0.1 XLM for fees
 

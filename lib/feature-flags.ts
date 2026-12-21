@@ -126,6 +126,7 @@ import { incSecurityCounter } from "@/lib/security-counters"
  *   and idempotent outcomes (issue #748)
  * - phase-288: NFT listing and bulk listing integration with atomic transactions
  *   and per-item error handling (issue #749)
+ * - phase-290: chamber decomposition — fusion-chamber.tsx god-component split into terminal/artifact/wizard/gauge/exporter/log/catalog/chrome sub-components + real useChamberSettlement hook with offline settle queue and desync recovery (spike 534 / issue #398)
  * - phase-289: AI pipeline step orchestration with centralized schema validation,
  *   bounded retries and deterministic fallback (issue #750)
  * - phase-251: Phase NFT custodian release flow with signed authorization,
@@ -167,10 +168,9 @@ import { incSecurityCounter } from "@/lib/security-counters"
  *   rejection (issue #725)
  * - phase-268: edge runtime hardening — edge-safe helpers and a degraded in-memory
  *   fallback for file-backed stores on edge (issue #726)
- * - phase-291: multi-issuer classic LIQ alignment — stellar.toml CURRENCIES rows,
- *   SAC derivation, Horizon aggregation, Freighter display normalization (spike 529 / issue #393)
+ * - phase-290: wallet resilience + trustline unification + faucet bootstrap (spike 537 / issue #401)
  *
- * phase-182/220/221/265/266/267/268/280/281/282/286/287/288/289/291 are default off. Rollback: unset the env keys and restart.
+ * phase-182/220/221/265/266/267/268/280/281/282/286/287/288/289/290 are default off. Rollback: unset the env keys and restart.
  */
 
 export type PhaseFeatureFlag =
@@ -291,7 +291,7 @@ export type PhaseFeatureFlag =
   | "phase-266"
   | "phase-267"
   | "phase-268"
-  | "phase-291"
+  | "phase-290"
   | "phase-282"
   | "phase-262"
   | "phase-263"
@@ -301,6 +301,7 @@ export type PhaseFeatureFlag =
   | "phase-287"
   | "phase-288"
   | "phase-289"
+  | "phase-290"
   | "phase-224"
   | "phase-225"
   | "phase-228"
@@ -453,7 +454,7 @@ const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
   "phase-266": ["NEXT_PUBLIC_FEATURE_PHASE_266", "FEATURE_PHASE_266"],
   "phase-267": ["NEXT_PUBLIC_FEATURE_PHASE_267", "FEATURE_PHASE_267"],
   "phase-268": ["NEXT_PUBLIC_FEATURE_PHASE_268", "FEATURE_PHASE_268"],
-  "phase-291": ["NEXT_PUBLIC_FEATURE_PHASE_291", "FEATURE_PHASE_291"],
+  "phase-290": ["NEXT_PUBLIC_FEATURE_PHASE_290", "FEATURE_PHASE_290"],
   "phase-262": ["NEXT_PUBLIC_FEATURE_PHASE_262", "FEATURE_PHASE_262"],
   "phase-263": ["NEXT_PUBLIC_FEATURE_PHASE_263", "FEATURE_PHASE_263"],
   "phase-264": ["NEXT_PUBLIC_FEATURE_PHASE_264", "FEATURE_PHASE_264"],
@@ -462,6 +463,7 @@ const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
   "phase-287": ["NEXT_PUBLIC_FEATURE_PHASE_287", "FEATURE_PHASE_287"],
   "phase-288": ["NEXT_PUBLIC_FEATURE_PHASE_288", "FEATURE_PHASE_288"],
   "phase-289": ["NEXT_PUBLIC_FEATURE_PHASE_289", "FEATURE_PHASE_289"],
+  "phase-290": ["NEXT_PUBLIC_FEATURE_PHASE_290", "FEATURE_PHASE_290"],
   "phase-224": ["NEXT_PUBLIC_FEATURE_PHASE_224", "FEATURE_PHASE_224"],
   "phase-225": ["NEXT_PUBLIC_FEATURE_PHASE_225", "FEATURE_PHASE_225"],
   "phase-228": ["NEXT_PUBLIC_FEATURE_PHASE_228", "FEATURE_PHASE_228"],
@@ -605,7 +607,7 @@ export const ALL_FEATURE_FLAGS: readonly PhaseFeatureFlag[] = [
   "phase-266",
   "phase-267",
   "phase-268",
-  "phase-291",
+  "phase-290",
   "phase-262",
   "phase-263",
   "phase-264",
@@ -614,6 +616,7 @@ export const ALL_FEATURE_FLAGS: readonly PhaseFeatureFlag[] = [
   "phase-287",
   "phase-288",
   "phase-289",
+  "phase-290",
   "phase-224",
   "phase-225",
   "phase-228",
@@ -791,7 +794,7 @@ export function getEnabledFeatureFlags(): PhaseFeatureFlag[] {
     "phase-266",
     "phase-267",
     "phase-268",
-    "phase-291",
+    "phase-290",
     "phase-209",
     "phase-210",
     "phase-211",

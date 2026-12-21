@@ -362,21 +362,21 @@ export type IntegrationCopy = {
   screeningUnavailable: string
 }
 
-export type MultiIssuerLiqCopy = {
-  /** Label shown when resolving the active issuer from toml (spinner). */
-  resolvingIssuer: string
-  /** Shown when no CURRENCIES row matches the expected code. */
-  issuerNotFound: string
-  /** Shown when SAC derivation succeeds for the active issuer. */
-  sacDerived: string
-  /** Shown when trustline exists for at least one known issuer. */
-  trustlineActive: string
-  /** Shown when no trustline exists for any known issuer. */
-  trustlineMissing: string
-  /** Shown when Horizon balance aggregation returns zero across all issuers. */
-  zeroBalance: string
-  /** Shown when issuer rotation is detected (env issuer vs toml issuer mismatch). */
-  issuerRotationWarning: string
+export type WalletResilienceCopy = {
+  /** Shown while polling wallet status (spinner label). */
+  connecting: string
+  /** Shown when wallet connection drops unexpectedly. */
+  disconnected: string
+  /** Shown when trustline check is in-flight. */
+  checkingTrustline: string
+  /** Shown when trustline is confirmed absent and user must add it. */
+  trustlineRequired: string
+  /** Shown when faucet bootstrap is in-flight. */
+  bootstrapping: string
+  /** Shown after a 429 from Horizon; `{seconds}` is replaced at render time. */
+  horizon429: string
+  /** Shown after a 409 version-conflict; prompts user to retry. */
+  versionConflict: string
 }
 
 export const phaseCopy: Record<
@@ -546,8 +546,8 @@ export const phaseCopy: Record<
       textPlaceholder: string
     }
     imageValidation: ImageUriValidationMessages
-    /** phase-291 — multi-issuer classic LIQ alignment (Spike 529 / issue #393). */
-    multiIssuerLiq: MultiIssuerLiqCopy
+    /** phase-290 — wallet resilience + trustline unification + faucet bootstrap (Spike 537). */
+    walletResilience: WalletResilienceCopy
     /** phase-220/221/167/182 — copy for the four gated integration surfaces. */
     gatedIntegrations: {
       explorer: {
@@ -1134,14 +1134,14 @@ export const phaseCopy: Record<
       "sanctionsBlocked": "This wallet cannot use this service.",
       "screeningUnavailable": "Screening is unavailable. Try again later."
     },
-    multiIssuerLiq: {
-      resolvingIssuer: "Resolving issuer…",
-      issuerNotFound: "No matching CURRENCIES row found in stellar.toml.",
-      sacDerived: "SAC contract address derived.",
-      trustlineActive: "Trustline active.",
-      trustlineMissing: "No PHASELQ trustline found. Add one to continue.",
-      zeroBalance: "Balance is zero across all known issuers.",
-      issuerRotationWarning: "Issuer mismatch detected between env and stellar.toml.",
+    walletResilience: {
+      connecting: "Connecting wallet…",
+      disconnected: "Wallet disconnected. Please reconnect.",
+      checkingTrustline: "Checking trustline…",
+      trustlineRequired: "Add the PHASELQ trustline to continue.",
+      bootstrapping: "Funding your testnet wallet…",
+      horizon429: "Horizon rate limit hit. Retrying in {seconds} s.",
+      versionConflict: "Your session is out of date. Refreshing…",
     },
     nav: {
       home: "← Home",
@@ -2083,14 +2083,14 @@ export const phaseCopy: Record<
       "sanctionsBlocked": "Esta billetera no puede usar este servicio.",
       "screeningUnavailable": "Verificación no disponible. Reintentá más tarde."
     },
-    multiIssuerLiq: {
-      resolvingIssuer: "Resolviendo emisor…",
-      issuerNotFound: "No se encontró una fila CURRENCIES en stellar.toml.",
-      sacDerived: "Dirección del contrato SAC derivada.",
-      trustlineActive: "Trustline activo.",
-      trustlineMissing: "No se encontró trustline de PHASELQ. Añadí uno para continuar.",
-      zeroBalance: "El saldo es cero en todos los emisores conocidos.",
-      issuerRotationWarning: "Se detectó discordancia de emisor entre env y stellar.toml.",
+    walletResilience: {
+      connecting: "Conectando billetera…",
+      disconnected: "Billetera desconectada. Reconectá para continuar.",
+      checkingTrustline: "Verificando trustline…",
+      trustlineRequired: "Añadí el trustline de PHASELQ para continuar.",
+      bootstrapping: "Financiando tu billetera de testnet…",
+      horizon429: "Límite de Horizon alcanzado. Reintentando en {seconds} s.",
+      versionConflict: "Tu sesión está desactualizada. Actualizando…",
     },
     nav: {
       home: "← Inicio",
