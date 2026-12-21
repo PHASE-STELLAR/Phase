@@ -5,6 +5,7 @@ import {
   buildAuctionWitness,
   privateAllowlistNullifier,
   sealedBidCommitment,
+  serializeGroth16Proof,
 } from "@/lib/zk/prover";
 
 describe("ZK prover helpers", () => {
@@ -18,6 +19,23 @@ describe("ZK prover helpers", () => {
     expect(privateAllowlistNullifier((values) => values[0] + values[1], 5n, 7n)).toBe(12n);
     expect(sealedBidCommitment((values) => values.reduce((sum, value) => sum + value, 0n), 2n, 3n, 5n, 7n)).toBe(17n);
     expect(() => sealedBidCommitment(() => 0n, -1n, 0n, 0n, 0n)).toThrow();
+  });
+
+
+  it("serializes snarkjs BN128 proof points into Soroban G1/G2 byte order", () => {
+    const encoded = serializeGroth16Proof({
+      protocol: "groth16",
+      curve: "bn128",
+      pi_a: ["1", "2", "1"],
+      pi_b: [["3", "4"], ["5", "6"], ["1", "0"]],
+      pi_c: ["7", "8", "1"],
+    });
+    expect(encoded.a).toBe("0".repeat(63) + "1" + "0".repeat(63) + "2");
+    expect(encoded.b).toBe(
+      "0".repeat(63) + "4" + "0".repeat(63) + "3" +
+      "0".repeat(63) + "6" + "0".repeat(63) + "5",
+    );
+    expect(encoded.c).toBe("0".repeat(63) + "7" + "0".repeat(63) + "8");
   });
 
   it("builds fixed-depth allowlist and 16-slot auction witnesses", () => {
