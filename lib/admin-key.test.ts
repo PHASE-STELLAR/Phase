@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { authorizeAdminRequest, checkAdminKey } from "@/lib/admin-key"
+import { adminAuthorizationFailure, authorizeAdminRequest, checkAdminKey } from "@/lib/admin-key"
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -38,6 +38,18 @@ describe("authorizeAdminRequest", () => {
     expect(authorizeAdminRequest(request()).status).toBe("denied")
     expect(authorizeAdminRequest(request({ "x-admin-key": "wrong" })).status).toBe("denied")
     expect(authorizeAdminRequest(request({ authorization: "Basic api-secret" })).status).toBe("denied")
+  })
+
+  it("maps missing configuration to 503 and invalid credentials to 401", () => {
+    vi.stubEnv("PHASE_ADMIN_KEY", "")
+    vi.stubEnv("ADMIN_API_TOKEN", "")
+    expect(adminAuthorizationFailure(request())).toMatchObject({ status: 503 })
+
+    vi.stubEnv("PHASE_ADMIN_KEY", "phase-secret")
+    expect(adminAuthorizationFailure(request({ "x-admin-key": "wrong" }))).toMatchObject({
+      status: 401,
+      error: "Unauthorized.",
+    })
   })
 
   it("returns operator identity and preserves the legacy status helper", () => {
