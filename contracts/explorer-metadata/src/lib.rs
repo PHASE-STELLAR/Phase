@@ -8,7 +8,7 @@ use soroban_sdk::{
 mod test;
 
 const STORAGE_TTL_THRESHOLD: u32 = 1_000;
-const STORAGE_TTL_EXTEND_TO: u32 = 10_000;
+const STORAGE_TTL_EXTEND_TO: u32 = 6_000_000;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
