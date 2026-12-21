@@ -116,7 +116,7 @@ export function sqliteParitySource(db: DatabaseSync): ParitySource {
     tables: () =>
       (
         db
-          .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'schema_migrations' ORDER BY name")
           .all() as Array<{ name: string }>
       ).map((r) => r.name),
     read: (table) => {
