@@ -80,6 +80,46 @@ export function serializeGroth16Proof(proof: Groth16ProofJson): { a: string; b: 
   return { a, b, c }
 }
 
+export type Groth16VerificationKeyJson = {
+  vk_alpha_1: string[]
+  vk_beta_2: string[][]
+  vk_gamma_2: string[][]
+  vk_delta_2: string[][]
+  IC: string[][]
+}
+
+function encodeG1(point: string[]): string {
+  if (point.length < 2) throw new Error("G1 point is missing coordinates.")
+  return concatHex([encodeUint256(point[0]), encodeUint256(point[1])])
+}
+
+function encodeG2(point: string[][]): string {
+  if (point.length < 2 || point[0].length < 2 || point[1].length < 2) {
+    throw new Error("G2 point is missing coordinates.")
+  }
+  return concatHex([
+    encodeUint256(point[0][1]), encodeUint256(point[0][0]),
+    encodeUint256(point[1][1]), encodeUint256(point[1][0]),
+  ])
+}
+
+/** Convert snarkjs verification-key coordinates to Soroban contract BytesN values. */
+export function serializeGroth16VerifyingKey(
+  key: Groth16VerificationKeyJson,
+  publicInputCount: number,
+) {
+  if (key.IC.length !== publicInputCount + 1) {
+    throw new Error(`Verification key must contain ${publicInputCount + 1} IC points.`)
+  }
+  return {
+    alphaG1: encodeG1(key.vk_alpha_1),
+    betaG2: encodeG2(key.vk_beta_2),
+    gammaG2: encodeG2(key.vk_gamma_2),
+    deltaG2: encodeG2(key.vk_delta_2),
+    ic: key.IC.map(encodeG1),
+  }
+}
+
 export interface BrowserGroth16Prover {
   fullProve(
     input: Record<string, string | string[] | string[][]>,
