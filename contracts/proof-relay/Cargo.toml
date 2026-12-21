@@ -8,9 +8,10 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 soroban-sdk = "22.0.0"
-soroban-spec = "20"
+soroban-spec = "22.0.0"
 
 [dev-dependencies]
+ed25519-dalek = "2.1"
 soroban-sdk = { version = "22.0.0", features = ["testutils"] }
 phase-explorer-metadata = { path = "../explorer-metadata" }
 
