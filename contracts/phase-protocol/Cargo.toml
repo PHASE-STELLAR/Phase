@@ -31,4 +31,8 @@ wasm_target = "wasm32-unknown-unknown"
 soroban_sdk_major = 22
 soroban_abi_version = 22000
 stellar_cli_version = "23.0.0"
+protocol_version = 22
+interface = "contractspecv0"
+role = "protocol"
+repository = "https://github.com/PHASE-STELLAR/Phase"
 
