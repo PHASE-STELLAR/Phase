@@ -3,7 +3,7 @@ use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, Address, Env, String, Symbol,
 };
 
-// SEP-0047 contract metadata published in the WASM custom section.
+// SEP-0046 contract metadata; the `sep` claim follows SEP-0047 discovery.
 soroban_sdk::contractmeta!(key = "sep", val = "47");
 soroban_sdk::contractmeta!(key = "name", val = "PHASE Mock Token");
 soroban_sdk::contractmeta!(key = "interface", val = "contractspecv0");
