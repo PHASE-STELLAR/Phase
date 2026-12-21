@@ -173,6 +173,11 @@ impl PhaseZkAuction {
         poseidon_hash::<4, Bn254Fr>(&env, &input)
     }
 
+    pub fn poseidon_hash4(env: Env, a: U256, b: U256, c: U256, d: U256) -> U256 {
+        let input = vec![&env, a, b, c, d];
+        poseidon_hash::<5, Bn254Fr>(&env, &input)
+    }
+
     pub fn create_auction(
         env: Env,
         creator: Address,
@@ -196,7 +201,7 @@ impl PhaseZkAuction {
         Ok(id)
     }
 
-    /// Bid commitment is Poseidon(bid_amount, salt, bidder_hash), generated client-side.
+    /// Bid commitment is Poseidon(bid_amount, salt, bidder_hash, auction_id), generated client-side.
     /// Collateral is escrowed immediately; losing bids are never revealed.
     pub fn commit_bid(
         env: Env,
@@ -333,8 +338,12 @@ fn u64_to_u256(env: &Env, value: u64) -> U256 {
 }
 
 fn address_hash(env: &Env, address: &Address) -> BytesN<32> {
+    // Keep the public input strictly below the BN254 scalar modulus (248-bit value).
     let text = address.to_string().to_bytes();
-    env.crypto().sha256(&text).to_bytes()
+    let digest = env.crypto().sha256(&text).to_array();
+    let mut field_bytes = [0u8; 32];
+    field_bytes[1..32].copy_from_slice(&digest[1..32]);
+    BytesN::from_array(env, &field_bytes)
 }
 
 fn auction_public_inputs(
