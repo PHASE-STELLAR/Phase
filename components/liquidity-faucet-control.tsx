@@ -1,17 +1,17 @@
 "use client"
 
-import { useCallback } from "react"
+import { useCallback, useMemo } from "react"
 import { FaucetRewardsView } from "@/components/faucet/rewards-view"
 import { useFaucetRewards } from "@/hooks/use-faucet-rewards"
 import type { Props, RewardType, RewardState } from "@/components/faucet/types"
 
 import { useLang } from "@/components/lang-context"
+import { FaucetHelpModal } from "@/components/faucet/help-modal"
 import { TokenIcon } from "@/components/token-icon"
 import {
   buildClassicTrustlineTransactionXdr,
   parseSignedTxXdr,
 } from "@/lib/classic-liq"
-import { pickCopy } from "@/lib/phase-copy"
 import { formatLiq, getPublicClassicLiqIssuerG, stellarExpertTestnetContractUrl } from "@/lib/phase-protocol"
 import { cn } from "@/lib/utils"
 import { comparableStellarAccountG } from "@/lib/stellar-address"
@@ -34,12 +34,14 @@ export function LiquidityFaucetControl({
   omitFreighterNftBlock = false,
 }: Props) {
   const { lang } = useLang()
-  const ch = pickCopy(lang).chamber
+  const ch = useMemo(() => pickCopy(lang).chamber, [lang])
   const {
     status, lastTxHash, loading, loadingReward, rewardFlowPhase,
     helpOpen, setHelpOpen, missionsOpen, setMissionsOpen, nftCollectBusy,
     nftCollectEligibility, request, handleFreighterNftCollect, loadStatus,
   } = useFaucetRewards({ address, tokenBalance: _tokenBalance, className, compact, onNarrativeLog, onRefreshBalance, freighterNftCollect, hideInlineMissionToggle, omitLiquidityLane, omitMissionChain, omitHeader, omitFreighterNftBlock, lang })
+
+  const closeHelp = useCallback(() => setHelpOpen(false), [setHelpOpen])
 
   const statusLabel = useCallback(
     (reward: RewardState | undefined) => {
@@ -199,7 +201,7 @@ export function LiquidityFaucetControl({
     showCustodyHint={showCustodyHint} showLiquidityLane={showLiquidityLane} showMissionChain={showMissionChain}
     missionsOpen={missionsOpen} setMissionsOpen={setMissionsOpen} missionClaimedCount={missionClaimedCount}
     missionReadyCount={missionReadyCount} nftCollectBusy={nftCollectBusy} handleFreighterNftCollect={handleFreighterNftCollect}
-    showHeader={showHeader} helpModal={<FaucetHelpModal open={helpOpen} copy={ch} onClose={() => setHelpOpen(false)} />}
+    showHeader={showHeader} helpModal={<FaucetHelpModal open={helpOpen} copy={ch} onClose={closeHelp} />}
     rewardButton={rewardButton}
   />
 }
