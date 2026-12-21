@@ -97,7 +97,7 @@ impl PhaseProofRelay {
         Ok(())
     }
 
-    pub fn submit_proof(env: Env, msg_id: BytesN<32>, proof_data: Bytes, source_chain: String)
+    pub fn submit_proof(env: Env, msg_id: BytesN<32>, proof_data: Bytes, source_chain: String, nonce: u64)
         -> Result<(), ProofRelayError>
     {
         let key = DataKey::Proof(msg_id.clone());
@@ -108,7 +108,9 @@ impl PhaseProofRelay {
             return Err(ProofRelayError::InvalidChain);
         }
         let nonce_key = DataKey::ProofNonce(source_chain.clone());
-        let next_nonce: u64 = env.storage().persistent().get(&nonce_key).unwrap_or(0) + 1;
+        let previous_nonce: u64 = env.storage().persistent().get(&nonce_key).unwrap_or(0);
+        let next_nonce = previous_nonce.checked_add(1).ok_or(ProofRelayError::ReplayProtection)?;
+        if nonce != next_nonce { return Err(ProofRelayError::ReplayProtection); }
         env.storage().persistent().set(&nonce_key, &next_nonce);
         env.storage().persistent().extend_ttl(&nonce_key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
@@ -180,6 +182,13 @@ impl PhaseProofRelay {
         let proof: Proof = env.storage().persistent().get(&key).ok_or(ProofRelayError::ProofNotFound)?;
         env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
         Ok((proof.status, proof.source_chain))
+    }
+
+    /// Next required nonce for a source chain; clients sign this exact value.
+    pub fn get_next_nonce(env: Env, source_chain: String) -> u64 {
+        let current: u64 = env.storage().persistent()
+            .get(&DataKey::ProofNonce(source_chain)).unwrap_or(0);
+        current.saturating_add(1)
     }
 
     pub fn add_chain(env: Env, chain: String) -> Result<(), ProofRelayError> {
