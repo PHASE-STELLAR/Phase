@@ -9,7 +9,7 @@ export const ProofSubmissionSchema = z.object({
   source_chain: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/, "Invalid source_chain"),
   payload: z.string().min(1).max(16_384),
   nonce: z.number().int().nonnegative().default(0),
-  signatures: z.array(z.string().min(1).max(512)).min(1),
+  signatures: z.array(z.object({ signer: z.string().min(1).max(64), signature: z.string().regex(/^[a-f0-9]{128}$/i) })).min(1),
   proof_hash: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
 })
 
