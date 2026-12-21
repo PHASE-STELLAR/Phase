@@ -79,9 +79,10 @@ function ensureProofRelayTable(): void {
 export function canonicalProofBytes(
   input: Pick<ProofSubmission, "msg_id" | "source_chain" | "payload" | "nonce">,
   contractId = process.env.PHASE_PROOF_RELAY_CONTRACT_ID?.trim(),
+  networkPassphrase = process.env.STELLAR_NETWORK_PASSPHRASE?.trim(),
 ): Buffer {
-  if (!contractId) {
-    throw new ProofRelayError("RELAY_UNAVAILABLE", "PHASE_PROOF_RELAY_CONTRACT_ID is required to compute the on-chain digest.")
+  if (!contractId || !networkPassphrase) {
+    throw new ProofRelayError("RELAY_UNAVAILABLE", "PHASE_PROOF_RELAY_CONTRACT_ID and STELLAR_NETWORK_PASSPHRASE are required to compute the on-chain digest.")
   }
   const chain = Buffer.from(input.source_chain, "utf8")
   const payload = Buffer.from(input.payload, "utf8")
@@ -95,6 +96,7 @@ export function canonicalProofBytes(
   }
   const preimage = Buffer.concat([
     Buffer.from("PHASE_PROOF_RELAY_V1", "utf8"),
+    createHash("sha256").update(networkPassphrase, "utf8").digest(),
     Buffer.from(contractId, "utf8"),
     msgId,
     u32(chain.length),
