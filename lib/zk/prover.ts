@@ -10,6 +10,18 @@ function assertFieldElement(value: bigint): void {
   }
 }
 
+export function fieldElementToBytes32(value: bigint): string {
+  assertFieldElement(value)
+  return value.toString(16).padStart(64, "0")
+}
+
+export function buildAllowlistPublicInputs(input: Pick<AllowlistWitness, "collectionId" | "root" | "nullifier" | "claimantHash">): string[] {
+  return [input.collectionId, input.root, input.nullifier, input.claimantHash].map((value) => {
+    assertFieldElement(value)
+    return value.toString()
+  })
+}
+
 export async function addressHashToField(strkey: string, sha256: Sha256): Promise<bigint> {
   const digest = await sha256(new TextEncoder().encode(strkey))
   if (digest.length !== 32) throw new Error("SHA-256 must return 32 bytes.")
@@ -207,6 +219,26 @@ export function buildAuctionWitness(input: {
     commitments: padded.map((bid) => bid.commitment.toString()),
     collateral: padded.map((bid) => bid.collateral.toString()),
     active: padded.map((bid) => bid.active.toString()),
+  }
+}
+
+export function buildAuctionPublicInputs(input: Parameters<typeof buildAuctionWitness>[0]): string[] {
+  const witness = buildAuctionWitness(input)
+  return [
+    witness.auctionId as string,
+    witness.bidCount as string,
+    witness.winnerIndex as string,
+    witness.winnerBid as string,
+    witness.winnerHash as string,
+    ...(witness.commitments as string[]),
+    ...(witness.collateral as string[]),
+    ...(witness.active as string[]),
+  ]
+}
+
+export function assertPublicSignalsMatch(expected: string[], actual: string[]): void {
+  if (expected.length !== actual.length || expected.some((value, index) => value !== actual[index])) {
+    throw new Error("Groth16 public signals do not match the on-chain public input layout.")
   }
 }
 
