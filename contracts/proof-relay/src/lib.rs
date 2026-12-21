@@ -222,8 +222,10 @@ fn is_valid_validator_set(validators: &Vec<Validator>, threshold: u32) -> bool {
 
 fn proof_digest(env: &Env, proof: &Proof) -> BytesN<32> {
     let mut message = Bytes::from_slice(env, DOMAIN);
+    let network_id: Bytes = env.ledger().network_id().into();
     let contract = env.current_contract_address().to_string().to_bytes();
     let chain = proof.source_chain.to_bytes();
+    message.append(&network_id);
     message.append(&contract);
     message.append(&proof.id.clone().into());
     message.append(&Bytes::from_slice(env, &(chain.len() as u32).to_be_bytes()));
