@@ -7,6 +7,8 @@ use soroban_sdk::{
 // SEP-0047 contract metadata published in the WASM custom section.
 soroban_sdk::contractmeta!(key = "sep", val = "47");
 soroban_sdk::contractmeta!(key = "name", val = "PHASE Protocol");
+soroban_sdk::contractmeta!(key = "interface", val = "contractspecv0");
+soroban_sdk::contractmeta!(key = "role", val = "protocol");
 soroban_sdk::contractmeta!(key = "version", val = "0.1.0");
 soroban_sdk::contractmeta!(key = "protocol_version", val = "22");
 soroban_sdk::contractmeta!(key = "repository", val = "https://github.com/PHASE-STELLAR/Phase");
