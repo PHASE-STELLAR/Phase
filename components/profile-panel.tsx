@@ -9,6 +9,7 @@ import { getProfileCopy } from "@/components/profile/profile-copy"
 import { ProfileHeader } from "@/components/profile/profile-header"
 import { ProfileSocialSection } from "@/components/profile/social-section"
 import { ProfileTabs, type ProfileTab } from "@/components/profile/profile-tabs"
+import type { ProfileData } from "@/components/profile/social-chips"
 
 type NftItem = {
   tokenId: number
