@@ -28,13 +28,14 @@ export async function GET(request: NextRequest) {
   const actingWallet =
     request.headers.get("x-wallet-address")?.trim() ||
     request.headers.get("acting_wallet")?.trim();
-  const adminAuthorized = authorizeAdminRequest(request).status === "ok";
-
-  if (actingWallet && actingWallet !== wallet && !adminAuthorized) {
-    return NextResponse.json(
-      { error: "Unauthorized: caller wallet does not match export target" },
-      { status: 403 },
-    );
+  if (actingWallet && actingWallet !== wallet) {
+    const authorization = authorizeAdminRequest(request)
+    if (authorization.status !== "ok") {
+      return NextResponse.json(
+        { error: authorization.status === "unconfigured" ? "Admin authorization is not configured." : "Unauthorized: caller wallet does not match export target" },
+        { status: authorization.status === "unconfigured" ? 503 : 401 },
+      )
+    }
   }
 
   try {
