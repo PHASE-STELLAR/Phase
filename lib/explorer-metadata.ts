@@ -7,9 +7,9 @@ export const EXPLORER_METADATA_STALE_MAX_MS = 300_000
 export const EXPLORER_ADAPTER_TIMEOUT_MS = 3_000
 
 export const ExplorerMetadataSchema = z.object({
-  collectionId: z.number().int().positive(),
-  name: z.string().min(1).max(256),
-  externalUrl: z.string().max(1024),
+  collectionId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  name: z.string().min(1).refine((value) => Buffer.byteLength(value, "utf8") <= 256),
+  externalUrl: z.string().refine((value) => Buffer.byteLength(value, "utf8") <= 1024),
   verified: z.boolean(),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   fetchedAt: z.number().int().nonnegative(),
@@ -67,9 +67,15 @@ export function computeExplorerMetadataDigest(input: {
   name: string
   externalUrl: string
 }): string {
+  if (!Number.isSafeInteger(input.collectionId) || input.collectionId <= 0) {
+    throw new Error("collectionId must be a positive safe integer.")
+  }
   const encoder = new TextEncoder()
   const name = encoder.encode(input.name)
   const url = encoder.encode(input.externalUrl)
+  if (name.length === 0 || name.length > 256 || url.length > 1024) {
+    throw new Error("Metadata name or URL exceeds the contract byte limit.")
+  }
   const canonical = Buffer.concat([
     u64be(BigInt(input.collectionId)),
     u32be(name.length),
