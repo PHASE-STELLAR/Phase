@@ -105,8 +105,62 @@ export const PRE_CREDIT_GATE_REASONS = [
   "provider_outage",
 ] as const
 
+/** Spike 517: why a profile trust bundle was served degraded or denied. */
+export const TRUST_BUNDLE_REASONS = [
+  "attestation_unavailable",
+  "attestation_mismatch",
+  "handle_recently_changed",
+  "store_unavailable",
+] as const
+
+/** Spike 518: why a forge webhook continuation did not run its pipeline. */
+export const FORGE_CONTINUATION_REASONS = [
+  "duplicate_delivery",
+  "terminal_job",
+  "lease_lost",
+  "no_image",
+  "job_missing",
+] as const
+
+/** Spike 519: closed outcome classes for API responses (never a path, wallet or status text). */
+export const API_OUTCOME_REASONS = [
+  "ok",
+  "not_modified",
+  "client_error",
+  "unauthorized",
+  "not_found",
+  "conflict",
+  "precondition_failed",
+  "payload_too_large",
+  "rate_limited",
+  "upstream_unavailable",
+  "server_error",
+] as const
+
+/** Spike 520: normalized wallet signing / submission failures. */
+export const SIGNING_FAILURE_REASONS = [
+  "user_rejected",
+  "wallet_unavailable",
+  "network_mismatch",
+  "account_mismatch",
+  "tampered_envelope",
+  "timeout",
+  "popup_blocked",
+  "simulation_failed",
+  "submit_failed",
+  "tx_failed",
+  "tx_not_found",
+  "contract_error",
+  "trust_gate_closed",
+  "unknown",
+] as const
+
 /** Every reason code any counter may carry. */
 export const SECURITY_REASON_CODES = [
+  ...TRUST_BUNDLE_REASONS,
+  ...FORGE_CONTINUATION_REASONS,
+  ...API_OUTCOME_REASONS,
+  ...SIGNING_FAILURE_REASONS,
   ...PREVIEW_VERIFY_REASONS,
   ...WASH_FLAG_REASONS,
   ...MODERATION_DECISIONS,
@@ -460,6 +514,20 @@ export const SECURITY_COUNTER_REGISTRY = {
   sep41_balance_read: { surface: "liquidity", reasons: NO_REASONS },
   sep41_sac_misuse_blocked: { surface: "liquidity", reasons: NO_REASONS },
   sep41_tx_proof_recorded: { surface: "liquidity", reasons: NO_REASONS },
+  profile_trust_bundle_served: { surface: "wallet", reasons: NO_REASONS },
+  profile_trust_bundle_degraded: { surface: "wallet", reasons: TRUST_BUNDLE_REASONS },
+  profile_trust_bundle_denied: { surface: "wallet", reasons: TRUST_BUNDLE_REASONS },
+  profile_handle_takeover_blocked: { surface: "wallet", reasons: NO_REASONS },
+  forge_continuation_completed: { surface: "ai", reasons: NO_REASONS },
+  forge_continuation_resumed: { surface: "ai", reasons: NO_REASONS },
+  forge_continuation_skipped: { surface: "ai", reasons: FORGE_CONTINUATION_REASONS },
+  forge_continuation_mint_uncertain: { surface: "ai", reasons: NO_REASONS },
+  forge_late_failure_ignored: { surface: "ai", reasons: NO_REASONS },
+  api_request_outcome: { surface: "operations", reasons: API_OUTCOME_REASONS },
+  api_retry_after_propagated: { surface: "operations", reasons: NO_REASONS },
+  wallet_sign_submitted: { surface: "wallet", reasons: NO_REASONS },
+  wallet_sign_retried: { surface: "wallet", reasons: NO_REASONS },
+  wallet_sign_failed: { surface: "wallet", reasons: SIGNING_FAILURE_REASONS },
 } as const satisfies Record<string, CounterSpec>
 
 export type SecurityCounterName = keyof typeof SECURITY_COUNTER_REGISTRY

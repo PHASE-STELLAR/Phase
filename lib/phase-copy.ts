@@ -3038,6 +3038,49 @@ export function pickTransportErrorCopy(lang: unknown, userMessageKey: string): s
 }
 
 /** phase-215 — copy for the admin webhook subscriber / redelivery panel. */
+/** Spike 520 / phase-294: user copy for each signing outcome code. */
+export const PHASE_SIGNING_COPY: Record<AppLang, Record<string, string>> = {
+  en: {
+    pending: "Your transaction was sent but is not confirmed yet. Do not sign again before {time}; it may still go through.",
+    user_rejected: "You rejected the transaction in your wallet.",
+    wallet_unavailable: "No wallet is reachable. Connect or unlock your wallet and try again.",
+    network_mismatch: "Your wallet is on a different Stellar network than PHASE. Switch it to the app's network and try again.",
+    account_mismatch: "The connected wallet is not the account this transaction was built for. Reconnect and try again.",
+    tampered_envelope: "The wallet returned a different transaction than the one PHASE built. Nothing was sent.",
+    timeout: "The transaction expired before it was signed or sent. Start again and sign within a few minutes.",
+    popup_blocked: "Your browser blocked the wallet window. Allow pop-ups for this site and try again.",
+    simulation_failed: "The transaction could not be prepared. Try again in a moment.",
+    submit_failed: "The network did not accept the transaction. Try again in a moment.",
+    tx_failed: "The transaction failed on the ledger.",
+    tx_not_found: "The transaction was not included before it expired. It is safe to try again.",
+    contract_error: "The PHASE contract rejected the transaction (error #{code}).",
+    trust_gate_closed: "[ ERROR: BIOMETRIC_TRUST_GATE_CLOSED ]",
+    unknown: "Signing failed. Try again.",
+  },
+  es: {
+    pending: "Tu transacción se envió pero todavía no está confirmada. No firmes otra vez antes de {time}; aún puede completarse.",
+    user_rejected: "Rechazaste la transacción en tu wallet.",
+    wallet_unavailable: "No hay wallet disponible. Conectá o desbloqueá tu wallet y volvé a intentar.",
+    network_mismatch: "Tu wallet está en otra red de Stellar que PHASE. Cambiala a la red de la app y volvé a intentar.",
+    account_mismatch: "La wallet conectada no es la cuenta para la que se armó esta transacción. Reconectá y volvé a intentar.",
+    tampered_envelope: "La wallet devolvió una transacción distinta de la que armó PHASE. No se envió nada.",
+    timeout: "La transacción expiró antes de firmarse o enviarse. Empezá de nuevo y firmá en pocos minutos.",
+    popup_blocked: "El navegador bloqueó la ventana de la wallet. Permití ventanas emergentes para este sitio y volvé a intentar.",
+    simulation_failed: "No se pudo preparar la transacción. Volvé a intentar en un momento.",
+    submit_failed: "La red no aceptó la transacción. Volvé a intentar en un momento.",
+    tx_failed: "La transacción falló en el ledger.",
+    tx_not_found: "La transacción no se incluyó antes de expirar. Podés volver a intentar.",
+    contract_error: "El contrato PHASE rechazó la transacción (error #{code}).",
+    trust_gate_closed: "[ ERROR: BIOMETRIC_TRUST_GATE_CLOSED ]",
+    unknown: "La firma falló. Volvé a intentar.",
+  },
+}
+
+export function pickSigningCopy(lang: unknown, code: string): string {
+  const table = PHASE_SIGNING_COPY[lang === "es" ? "es" : "en"]
+  return table[code] ?? table.unknown
+}
+
 export const PHASE_ADMIN_WEBHOOK_COPY: Record<AppLang, Record<string, string>> = {
   en: {
     title: "Webhook subscribers",

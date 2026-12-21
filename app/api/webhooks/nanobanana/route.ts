@@ -27,7 +27,13 @@ import {
   getGenerationJobByTaskId,
   updateGenerationJob,
   appendGenerationDlq,
+  recordGenerationWebhookDelivery,
+  failGenerationJobIfOpen,
 } from "@/lib/generation-job-store"
+import { isFeatureEnabled } from "@/lib/feature-flags"
+import { incSecurityCounter } from "@/lib/security-counters"
+import { runForgeContinuation } from "@/lib/forge-webhook-completion"
+import { forgeWebhookContinuationSteps } from "@/lib/forge/webhook-continuation-steps"
 import { generateLoreStep } from "@/lib/forge/ai-pipeline"
 import { publishIpfsStep } from "@/lib/forge/ipfs-publisher"
 import { mintNftStep } from "@/lib/forge/pipeline"
@@ -226,12 +232,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   const now = Date.now()
+  // phase-292 (spike 518): exactly-once completion — duplicate or replayed
+  // deliveries never start a second pipeline, and late failures never
+  // overwrite a delivered image.
+  const exactlyOnce = isFeatureEnabled("phase-292")
 
   // Mark webhook received
-  await updateGenerationJob(job.id, {
-    lastWebhookAt: now,
-    webhookDeliveries: (job.webhookDeliveries ?? 0) + 1,
-  }).catch(() => {})
+  if (exactlyOnce) {
+    await recordGenerationWebhookDelivery(job.id, now).catch(() => null)
+  } else {
+    await updateGenerationJob(job.id, {
+      lastWebhookAt: now,
+      webhookDeliveries: (job.webhookDeliveries ?? 0) + 1,
+    }).catch(() => {})
+  }
 
   if (isAnalyticsWarehouseEnabled(job.payerAddress)) {
     void recordWarehouseEvent({
@@ -245,10 +259,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // Handle failure from NanoBanana
   if (successFlag === 2 || successFlag === 3) {
     const errMsg = errorMessage || `NanoBanana task failed (successFlag=${successFlag ?? "unknown"})`
-    serverLog.error("[nanobanana-webhook] Task failed:", { taskId, errMsg })
-    await updateGenerationJob(job.id, { status: "failed", error: errMsg }).catch(() => {})
+    serverLog.error("[nanobanana-webhook] Task failed:", { taskId, errMsg, correlationId: job.correlationId })
+    if (exactlyOnce) {
+      const failed = await failGenerationJobIfOpen(job.id, errMsg).catch(() => ({ applied: false }))
+      if (!failed.applied) {
+        incSecurityCounter("forge_late_failure_ignored")
+        serverLog.warn("[nanobanana-webhook] Ignored failure callback for a delivered or finished job", {
+          taskId,
+          correlationId: job.correlationId,
+        })
+        return new NextResponse(null, { status: 200 })
+      }
+    } else {
+      await updateGenerationJob(job.id, { status: "failed", error: errMsg }).catch(() => {})
+    }
     await appendGenerationDlq({
       jobId: job.id,
+      correlationId: job.correlationId,
       txHash: job.txHash,
       taskId,
       source: "nanobanana_task_failure",
@@ -261,6 +288,22 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   // Handle success
   if (successFlag === 1 && imageUrl) {
+    if (exactlyOnce) {
+      void runForgeContinuation(job.id, forgeWebhookContinuationSteps, { imageUrl })
+        .then((result) => {
+          serverLog.log("[nanobanana-webhook] continuation", {
+            taskId,
+            correlationId: job.correlationId,
+            outcome: result.outcome,
+            ...(result.outcome === "skipped" ? { reason: result.reason } : {}),
+          })
+        })
+        .catch((err) => {
+          serverLog.error("[nanobanana-webhook] runForgeContinuation unhandled", err)
+        })
+      return new NextResponse(null, { status: 200 })
+    }
+
     await updateGenerationJob(job.id, {
       status: "webhook_received",
       imageUrl,

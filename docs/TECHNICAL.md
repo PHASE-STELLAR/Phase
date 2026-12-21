@@ -1047,3 +1047,48 @@ Errors are typed in `lib/phase-error-taxonomy.ts` (`ClassicDestinationError`,
   (95/5 split, tip fee, endowment vesting, bond slashing) can run once those
   crates build again.
 
+## 36. Spikes 517–520: trust bundle, exactly-once forge, edge observability, signing orchestrator
+
+All four are flag-gated (`phase-291`…`phase-294`, default off) and answered in
+`docs/spikes/517-…`, `518-…`, `519-…`, `520-…`.
+
+- **517 / `phase-291`** — `lib/profile-trust-bundle.ts` builds the bundle from
+  `getProfile`, `getProfileHandle`, `getVerifiedArtistBadge` (required) and
+  `checkOnChainArtistAttestation` (degradable, 2.5 s cap). `lib/profile-store.ts`
+  holds a released handle for its previous wallet for 30 days
+  (`profileHandleHolds` sidecar, written inside the `artistProfiles` lock).
+  Always on: an RPC failure in `checkOnChainArtistAttestation` is cached for
+  15 s, not the 5-minute TTL of a real answer.
+- **518 / `phase-292`** — `lib/generation-job-store.ts` now writes through
+  `updateStore` (locked, atomic temp+rename) for jobs **and** the DLQ, and bumps
+  `version` on every write (always on). With the flag, `claimWebhookContinuation`
+  / `saveContinuationCheckpoint` / `finishWebhookContinuation` fence each run
+  with a token; `lib/forge-webhook-completion.ts` runs the missing steps only.
+  Single-instance scope as in §5.4: cross-instance exactly-once needs the
+  shared store, not this sidecar.
+- **519 / `phase-293`** — `lib/edge-request-context.ts` (edge-safe) validates
+  correlation ids and classifies outcomes; `middleware.ts` forwards the id to
+  handlers; `lib/api-observability.ts` counts `api_request_outcome`. Always on:
+  the Soroban proxy no longer returns upstream URLs (which can carry provider
+  keys) outside development, and `withHorizonBackoff` parses HTTP-date
+  `Retry-After` and caps the wait at 30 s (it used to retry at once on a date
+  and could wait unbounded on a large value).
+- **520 / `phase-294`** — `lib/signing-orchestrator.ts` (pure, injectable),
+  `lib/wallet-sign-submit.ts` (browser adapter), `sendSignedTransactionOnce` /
+  `getTransactionStatusOnce` in `lib/phase-protocol.ts`, copy in
+  `PHASE_SIGNING_COPY`. Counters: `wallet_sign_submitted`, `wallet_sign_retried`,
+  `wallet_sign_failed{code}`.
+
+New closed counters (all in `lib/security-counters.ts`): `profile_trust_bundle_*`,
+`profile_handle_takeover_blocked`, `forge_continuation_*`, `forge_late_failure_ignored`,
+`api_request_outcome`, `api_retry_after_propagated`, `wallet_sign_*`.
+
+Tests: `tests/profile-trust-bundle.test.ts`, `tests/forge-exactly-once.test.ts`,
+`tests/api-observability-edge.test.ts`, `tests/signing-orchestrator.test.ts`.
+
+Known gap fixed on the way: `app/api/agent/forge/route.ts` contained a pasted
+NestJS class inside its header comment (commit 4151e24), which broke parsing;
+`tsc --noEmit` stopped at those 12 syntax errors and never type-checked the rest
+of the tree. With the file restored, `tsc` reports 193 pre-existing type errors
+on `main` that were hidden behind it; this change adds none.
+
