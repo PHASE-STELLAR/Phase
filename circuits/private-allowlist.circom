@@ -9,7 +9,7 @@ template PrivateAllowlist(depth) {
     signal input secret;
     signal input siblings[depth];
     signal input pathIndices[depth];
-    signal output nullifier;
+    signal input nullifier;
 
     component leaf = Poseidon(2);
     leaf.inputs[0] <== secret;
@@ -18,7 +18,7 @@ template PrivateAllowlist(depth) {
     component nullifierHash = Poseidon(2);
     nullifierHash.inputs[0] <== secret;
     nullifierHash.inputs[1] <== collectionId;
-    nullifier <== nullifierHash.out;
+    nullifierHash.out === nullifier;
 
     signal nodes[depth + 1];
     signal left[depth];
