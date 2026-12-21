@@ -32,7 +32,7 @@ type ArtistProfileBody = {
 }
 
 function handleResponseStatus(code: string) {
-  if (code === "HANDLE_TAKEN") return 409
+  if (code === "HANDLE_TAKEN" || code === "HANDLE_HELD") return 409
   if (code === "NOT_FOUND") return 404
   return 400
 }
@@ -164,7 +164,12 @@ export async function POST(req: NextRequest) {
   const saved = await saveProfileHandle(wallet, handle)
   if (!saved.ok) {
     return NextResponse.json(
-      { error: saved.error, code: saved.code, feature_enabled: saved.featureEnabled },
+      {
+        error: saved.error,
+        code: saved.code,
+        feature_enabled: saved.featureEnabled,
+        ...(saved.availableAt ? { available_at: new Date(saved.availableAt).toISOString() } : {}),
+      },
       { status: handleResponseStatus(saved.code) },
     )
   }

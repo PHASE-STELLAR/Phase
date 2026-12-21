@@ -243,6 +243,7 @@ export async function POST(request: NextRequest) {
         imageStyleMode: body.imageStyleMode,
         collectionId: body.collection_id,
         lang: body.lang,
+        correlationId,
       })
 
       // Spike 615/614: meter the accepted job (idempotent by jobId) and book

@@ -1273,6 +1273,46 @@ export async function sendTransaction(signedXdr: string) {
   return result
 }
 
+/**
+ * Spike 520: one sendTransaction call with its raw status, for the signing
+ * orchestrator (lib/signing-orchestrator.ts), which owns retries and polling.
+ */
+export async function sendSignedTransactionOnce(
+  signedXdr: string,
+): Promise<{ status: "PENDING" | "DUPLICATE" | "TRY_AGAIN_LATER" | "ERROR"; hash: string; errorDetail?: string }> {
+  const server = getRpc()
+  const parsed = TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE)
+  const tx = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : (parsed as Transaction)
+  const result = await server.sendTransaction(tx)
+  let errorDetail: string | undefined
+  if (result.status === "ERROR") {
+    try {
+      errorDetail = JSON.stringify(result, (_, v) => (typeof v === "bigint" ? v.toString() : v))
+    } catch {
+      errorDetail = "ERROR"
+    }
+  }
+  return { status: result.status, hash: result.hash, errorDetail }
+}
+
+/** Spike 520: one getTransaction lookup reduced to SUCCESS / FAILED / NOT_FOUND. */
+export async function getTransactionStatusOnce(
+  txHash: string,
+): Promise<{ status: "SUCCESS" | "FAILED" | "NOT_FOUND"; resultDetail?: string }> {
+  const result = await getRpc().getTransaction(txHash)
+  if (result.status === rpc.Api.GetTransactionStatus.SUCCESS) return { status: "SUCCESS" }
+  if (result.status === rpc.Api.GetTransactionStatus.FAILED) {
+    let resultDetail = "FAILED"
+    try {
+      resultDetail = JSON.stringify(result, (_, v) => (typeof v === "bigint" ? v.toString() : v))
+    } catch {
+      /* keep the bare status */
+    }
+    return { status: "FAILED", resultDetail }
+  }
+  return { status: "NOT_FOUND" }
+}
+
 export async function getTransactionResult(txHash: string): Promise<unknown> {
   const server = getRpc()
   for (let i = 0; i < 15; i++) {

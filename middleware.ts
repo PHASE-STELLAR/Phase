@@ -3,6 +3,7 @@ import { isFeatureEnabled } from "@/lib/feature-flags"
 import { legalGuardMiddleware } from "@/lib/legal-middleware-guard"
 import { BoundedBodyError, readBoundedBody } from "@/lib/bounded-body"
 import { buildContentSecurityPolicy } from "@/lib/csp-policy"
+import { CORRELATION_HEADER, REQUEST_ID_HEADER, resolveCorrelationId } from "@/lib/edge-request-context"
 
 const MAX_API_WRITE_BODY_BYTES = 1024 * 1024
 const API_WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])
@@ -44,7 +45,23 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
     }
   }
 
-  let response = NextResponse.next()
+  // phase-293 (spike 519): every API request carries a validated correlation
+  // id. The handler sees the same value (request header) the caller gets back
+  // (response header); an unacceptable incoming value is replaced, not echoed.
+  const correlation =
+    isFeatureEnabled("phase-293") && request.nextUrl.pathname.startsWith("/api/")
+      ? resolveCorrelationId(request.headers)
+      : null
+  let response: NextResponse
+  if (correlation) {
+    const forwarded = new Headers(request.headers)
+    forwarded.set(CORRELATION_HEADER, correlation.id)
+    forwarded.delete(REQUEST_ID_HEADER)
+    response = NextResponse.next({ request: { headers: forwarded } })
+    response.headers.set(CORRELATION_HEADER, correlation.id)
+  } else {
+    response = NextResponse.next()
+  }
   if ((isFeatureEnabled("phase-248") || isFeatureEnabled("phase-175")) && request.nextUrl.pathname.startsWith("/link/")) {
     const parts = request.nextUrl.pathname.split("/").filter(Boolean)
     const target = parts[1] === "collection" ? "/chamber" : parts[1] === "quest" ? "/forge" : "/dashboard"

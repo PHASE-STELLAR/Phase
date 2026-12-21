@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server"
 import {
   computeProfileCompleteness,
   getProfile,
+  getProfileHandle,
   ProfileVersionConflictError,
   saveProfile,
 } from "@/lib/profile-store"
@@ -18,6 +19,15 @@ import { isConsent166Enabled, hasAcceptedCurrentLegal } from "@/lib/legal-consen
 import { isFeatureEnabled } from "@/lib/feature-flags"
 import { readBoundedBody, BoundedBodyError } from "@/lib/bounded-body"
 import { pickCopy } from "@/lib/phase-copy"
+import { StrKey } from "@stellar/stellar-sdk"
+import { checkOnChainArtistAttestation, getVerifiedArtistBadge } from "@/lib/artist-attestation"
+import {
+  buildProfileTrustBundle,
+  ifNoneMatchHits,
+  trustBundleEtag,
+  TrustBundleUnavailableError,
+} from "@/lib/profile-trust-bundle"
+import { incSecurityCounter } from "@/lib/security-counters"
 
 export const dynamic = "force-dynamic"
 
@@ -25,10 +35,58 @@ function requestLanguage(request: NextRequest): string {
   return request.headers.get("accept-language")?.split(",")[0]?.split("-")[0] ?? "en"
 }
 
+/**
+ * GET /api/profile?wallet=G...&include=trust (phase-291, spike 517).
+ * 200 with an ETag, 304 on If-None-Match, 400 for a non-account wallet,
+ * 503 + Retry-After when a required local source cannot be read.
+ */
+async function trustBundleResponse(request: NextRequest, wallet: string) {
+  if (!StrKey.isValidEd25519PublicKey(wallet)) {
+    return NextResponse.json({ error: "wallet must be a Stellar account (G...)", code: "INVALID_WALLET" }, { status: 400 })
+  }
+  try {
+    const bundle = await buildProfileTrustBundle(wallet, {
+      getProfile,
+      getHandle: getProfileHandle,
+      getBadge: getVerifiedArtistBadge,
+      checkOnChainAttestation: checkOnChainArtistAttestation,
+    })
+    incSecurityCounter("profile_trust_bundle_served")
+    if (bundle.warnings.includes("attestation_unavailable")) incSecurityCounter("profile_trust_bundle_degraded", 1, "attestation_unavailable")
+    if (bundle.warnings.includes("attestation_mismatch")) incSecurityCounter("profile_trust_bundle_degraded", 1, "attestation_mismatch")
+    if (bundle.warnings.includes("handle_recently_changed")) incSecurityCounter("profile_trust_bundle_degraded", 1, "handle_recently_changed")
+
+    const etag = trustBundleEtag(bundle)
+    // A degraded answer is only good until the chain is reachable again.
+    const headers = {
+      ETag: etag,
+      "Cache-Control": bundle.degraded ? "private, no-store" : "private, no-cache",
+      Vary: "Accept-Language",
+    }
+    if (ifNoneMatchHits(request.headers.get("if-none-match"), etag)) {
+      return new NextResponse(null, { status: 304, headers })
+    }
+    return NextResponse.json({ wallet, trust: bundle }, { headers })
+  } catch (error) {
+    if (error instanceof TrustBundleUnavailableError) {
+      incSecurityCounter("profile_trust_bundle_denied", 1, "store_unavailable")
+      serverLog.error("[profile] trust bundle source unavailable", { source: error.source })
+      return NextResponse.json(
+        { error: "Profile trust data is temporarily unavailable", code: "TRUST_SOURCE_UNAVAILABLE", source: error.source },
+        { status: 503, headers: { "Retry-After": "5", "Cache-Control": "no-store" } },
+      )
+    }
+    throw error
+  }
+}
+
 export async function GET(request: NextRequest) {
   const wallet = request.nextUrl.searchParams.get("wallet")?.trim()
   if (!wallet || wallet.length < 10) {
     return NextResponse.json({ error: "wallet param required" }, { status: 400 })
+  }
+  if (request.nextUrl.searchParams.get("include") === "trust" && isFeatureEnabled("phase-291")) {
+    return trustBundleResponse(request, wallet)
   }
   const profile = await getProfile(wallet)
   const consent = isConsent166Enabled() ? await hasAcceptedCurrentLegal(wallet) : undefined

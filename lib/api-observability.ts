@@ -5,6 +5,8 @@ import { after, NextRequest, NextResponse } from "next/server"
 import { emitLog, flushLogPipeline, isLogPipelineEnabled } from "@/lib/log-pipeline"
 import { isServerLogRoutingEnabled, writeConsoleLine } from "@/lib/server-logger"
 import { isAnalyticsWarehouseEnabled, recordWarehouseEvent } from "@/lib/analytics-warehouse"
+import { classifyApiOutcome, expectsRetryAfter, sanitizeCorrelationId } from "@/lib/edge-request-context"
+import { incSecurityCounter } from "@/lib/security-counters"
 
 type ApiLogLevel = "info" | "warn" | "error"
 type ApiMetadata = Record<string, unknown>
@@ -40,6 +42,15 @@ const CORRELATION_HEADER = "x-correlation-id"
 const REQUEST_ID_HEADER = "x-request-id"
 
 function getIncomingCorrelationId(request: NextRequest): string {
+  // phase-293 (spike 519): only an id-shaped value is trusted; anything else
+  // (free text, a wallet, an oversized value) gets a fresh id.
+  if (isFeatureEnabled("phase-293")) {
+    return (
+      sanitizeCorrelationId(request.headers.get(CORRELATION_HEADER)) ??
+      sanitizeCorrelationId(request.headers.get(REQUEST_ID_HEADER)) ??
+      randomUUID()
+    )
+  }
   const headerValue =
     request.headers.get(CORRELATION_HEADER) ?? request.headers.get(REQUEST_ID_HEADER)
   const trimmed = headerValue?.trim()
@@ -76,6 +87,12 @@ export function createApiRequestContext(request: NextRequest, route: string) {
     const response = NextResponse.json(body, { ...responseInit, status, headers })
     response.headers.set(CORRELATION_HEADER, correlationId)
     response.headers.set(REQUEST_ID_HEADER, correlationId)
+    if (isFeatureEnabled("phase-293")) {
+      incSecurityCounter("api_request_outcome", 1, classifyApiOutcome(status))
+      if (expectsRetryAfter(status) && response.headers.has("retry-after")) {
+        incSecurityCounter("api_retry_after_propagated")
+      }
+    }
     const durationMs = Date.now() - startedAt
     const boundedMetadata = sanitizeAnalyticsMetadata(metadata)
     log(status >= 500 ? "error" : status >= 400 ? "warn" : "info", event, {

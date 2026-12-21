@@ -19,7 +19,8 @@ import { TokenIcon } from "@/components/token-icon"
 import { useWallet } from "@/components/wallet-provider"
 import { fetchArtistAlias } from "@/lib/artist-profile-client"
 import { humanizePhaseError } from "@/lib/phase-error-presentation"
-import { pickCopy } from "@/lib/phase-copy"
+import { fillCopy, pickCopy, pickSigningCopy } from "@/lib/phase-copy"
+import { walletSignAndSubmitSoroban } from "@/lib/wallet-sign-submit"
 import { cn } from "@/lib/utils"
 import { GatewayHealthDashboard } from "@/components/gateway-health-dashboard"
 import { QrScannerModal } from "@/components/qr-scanner-modal"
@@ -827,6 +828,38 @@ export function FusionChamber() {
           }
         }
       }
+      // phase-294 (spike 520): one sign → send → poll path. A settle whose
+      // outcome is unknown is reported as pending with the time after which a
+      // retry is safe, so the user is never invited to pay twice.
+      if (isFeatureEnabled("phase-294")) {
+        setMintingArtifact(true)
+        appendLog(logs.mintingNft)
+        const outcome = await walletSignAndSubmitSoroban(txEnvelope, signerAddress)
+        if (outcome.status === "pending") {
+          throw new Error(
+            fillCopy(pickSigningCopy(lang, "pending"), {
+              time: new Date(outcome.safeToRetryAt).toLocaleTimeString(lang === "es" ? "es" : "en"),
+            }),
+          )
+        }
+        if (outcome.status === "failed") {
+          if (outcome.code === "contract_error" || outcome.code === "tx_failed") {
+            const ch = pickCopy(lang).chamber
+            const friendly = humanizePhaseError(outcome.detail ?? "", ch.phaseHostContractErrors, ch.phaseHostContractUnknown, lang)
+            if (friendly) throw new Error(friendly)
+          }
+          throw new Error(fillCopy(pickSigningCopy(lang, outcome.code), { code: outcome.contractErrorCode ?? "?" }))
+        }
+        appendLog(`${logs.tracePrefix} Transaction sent, hash: ${outcome.hash.slice(0, 16)}...`)
+        appendLog(logs.decrypting)
+        await new Promise((r) => setTimeout(r, 1100))
+        appendLog(logs.x402Ok)
+        await refreshStatus()
+        setMintingArtifact(false)
+        appendLog(logs.forgedOnSettle)
+        return
+      }
+
       const signResult = await signTransaction(txEnvelope, {
 
         networkPassphrase: NETWORK_PASSPHRASE,
