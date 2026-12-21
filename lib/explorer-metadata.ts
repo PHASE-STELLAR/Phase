@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { Address, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk"
 import { z } from "zod"
 import { isFeatureEnabled } from "@/lib/feature-flags"
 
@@ -87,16 +88,68 @@ export function computeExplorerMetadataDigest(input: {
 }
 
 async function defaultSorobanExplorerAdapter(
-  _collectionId: number,
-  _signal: AbortSignal,
-): Promise<Omit<ExplorerMetadataRecord, "digest" | "fetchedAt">> {
+  collectionId: number,
+  signal: AbortSignal,
+): Promise<Omit<ExplorerMetadataRecord, "fetchedAt">> {
+  const rpcUrl = process.env.SOROBAN_RPC_URL?.trim() || "https://soroban-testnet.stellar.org"
   const contractId = process.env.PHASE_EXPLORER_METADATA_CONTRACT_ID?.trim()
-  if (!contractId) {
-    throw new Error("EXPLORER_CONTRACT_UNCONFIGURED")
+  if (!contractId) throw new Error("EXPLORER_CONTRACT_UNCONFIGURED")
+
+  // Rust DataKey::CollectionMetadata(u64) encodes as a contracttype enum Vec:
+  // [Symbol("CollectionMetadata"), U64(collectionId)].
+  const key = xdr.ScVal.scvVec(new xdr.ScVec([
+    xdr.ScVal.scvSymbol("CollectionMetadata"),
+    nativeToScVal(BigInt(collectionId), { type: "u64" }),
+  ]))
+  const ledgerKey = xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({
+    contract: new Address(contractId).toScAddress(),
+    key,
+    durability: xdr.ContractDataDurability.persistent(),
+  }))
+
+  const response = await fetch(rpcUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: `explorer-meta-${collectionId}`,
+      method: "getLedgerEntries",
+      params: { keys: [ledgerKey.toXDR("base64")] },
+    }),
+    signal,
+  })
+  if (!response.ok) throw new Error(`EXPLORER_RPC_HTTP_${response.status}`)
+
+  const payload = await response.json() as {
+    error?: { message?: string }
+    result?: { entries?: Array<{ xdr: string }> }
   }
-  // Fail closed until the application supplies a real Soroban ledger-entry
-  // decoder. An empty getLedgerEntries key list cannot prove metadata state.
-  throw new Error("EXPLORER_READ_ADAPTER_NOT_CONFIGURED")
+  if (payload.error) throw new Error(payload.error.message || "EXPLORER_RPC_ERROR")
+  const entryXdr = payload.result?.entries?.[0]?.xdr
+  if (!entryXdr) throw new Error("EXPLORER_METADATA_NOT_FOUND")
+
+  const ledgerEntry = xdr.LedgerEntry.fromXDR(entryXdr, "base64")
+  if (ledgerEntry.data().switch() !== xdr.LedgerEntryType.contractData()) {
+    throw new Error("EXPLORER_METADATA_INVALID_LEDGER_ENTRY")
+  }
+  const raw = scValToNative(ledgerEntry.data().contractData().val()) as Record<string, unknown>
+  const name = raw.collection_name
+  const externalUrl = raw.external_url
+  const verified = raw.verified
+  const digestBytes = raw.metadata_digest
+  if (typeof name !== "string" || typeof externalUrl !== "string" ||
+      typeof verified !== "boolean" || !(digestBytes instanceof Uint8Array) ||
+      digestBytes.length !== 32) {
+    throw new Error("EXPLORER_METADATA_INVALID_RECORD")
+  }
+
+  return {
+    collectionId,
+    name,
+    externalUrl,
+    verified,
+    digest: Buffer.from(digestBytes).toString("hex"),
+  }
 }
 
 function evaluateMetadataMatch(
