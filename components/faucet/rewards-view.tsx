@@ -6,7 +6,6 @@ import { playTacticalUiClick } from "@/lib/tactical-ui-click"
 import { cn } from "@/lib/utils"
 import { stellarExpertTestnetContractUrl } from "@/lib/phase-protocol"
 import type { Props, RewardType, RewardState, FaucetStatusResponse } from "@/components/faucet/types"
-import { FaucetHelpModal } from "@/components/faucet/help-modal"
 import { pickCopy } from "@/lib/phase-copy"
 
 type ChamberCopy = ReturnType<typeof pickCopy>["chamber"]
