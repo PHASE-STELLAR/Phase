@@ -74,7 +74,7 @@ function ensureProofRelayTable(): void {
 }
 
 /**
- * Deterministic canonical byte encoding for proof hashing and on-chain relay verification.
+ * Domain-separated SHA-256 digest shared with the proof-relay contract.
  */
 export function canonicalProofBytes(
   input: Pick<ProofSubmission, "msg_id" | "source_chain" | "payload" | "nonce">,
@@ -190,45 +190,25 @@ export function recordProofVerificationIdempotently(
 }
 
 async function defaultProofRelayAdapter(
-  submission: ProofSubmission,
+  _submission: ProofSubmission,
   _canonicalBytes: Buffer,
   _proofHash: string,
-  signal: AbortSignal,
+  _signal: AbortSignal,
 ): Promise<ProofRelayAdapterResult> {
-  const rpcUrl = process.env.SOROBAN_RPC_URL?.trim() || "https://soroban-testnet.stellar.org"
-  const contractId = process.env.PHASE_PROOF_RELAY_CONTRACT_ID?.trim()
-  if (!contractId) {
+  if (!process.env.PHASE_PROOF_RELAY_CONTRACT_ID?.trim()) {
     return {
       verified: false,
       code: "RELAY_UNAVAILABLE",
       reason: "PHASE_PROOF_RELAY_CONTRACT_ID is not configured.",
     }
   }
-
-  const response = await fetch(rpcUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: `proof-relay-${submission.msg_id.slice(0, 12)}`,
-      method: "getLedgerEntries",
-      params: { keys: [] },
-    }),
-    signal,
-  })
-
-  if (!response.ok) {
-    return {
-      verified: false,
-      code: "RELAY_UNAVAILABLE",
-      reason: `Soroban RPC returned HTTP ${response.status}`,
-    }
-  }
-
+  // Deliberately fail closed until the application supplies a signed Soroban
+  // transaction adapter. A getLedgerEntries request with empty keys cannot verify
+  // or submit a proof and must never be treated as an on-chain result.
   return {
     verified: false,
-    code: "CONTRACT_REJECTED",
-    reason: "Proof not verified on-chain by relay contract.",
+    code: "RELAY_UNAVAILABLE",
+    reason: "No signed Soroban proof-relay transaction adapter is configured.",
   }
 }
 
