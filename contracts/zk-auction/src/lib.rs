@@ -100,7 +100,7 @@ impl PhaseZkAuction {
 
     pub fn set_allowlist_verifying_key(env: Env, key: Groth16VerifyingKey) -> Result<(), ZkError> {
         require_admin(&env)?;
-        if key.ic.len() < 5 { return Err(ZkError::InvalidVerifyingKey); }
+        if key.ic.len() != 5 { return Err(ZkError::InvalidVerifyingKey); }
         env.storage().instance().set(&DataKey::AllowlistVk, &key);
         Ok(())
     }
