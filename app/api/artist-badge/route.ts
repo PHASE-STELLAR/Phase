@@ -45,7 +45,7 @@ function adminAuthOk(req: NextRequest): { ok: true } | { ok: false; status: numb
   if (auth.status === "ok") return { ok: true }
   return auth.status === "unconfigured"
     ? { ok: false, status: 503, error: "Badge issuance is not configured." }
-    : { ok: false, status: 403, error: "Forbidden" }
+    : { ok: false, status: 401, error: "Unauthorized" }
 }
 
 export async function GET(req: NextRequest) {
