@@ -7,7 +7,6 @@ use soroban_sdk::{
 };
 
 const TTL_THRESHOLD: u32 = 1_000;
-const TTL_EXTEND_TO: u32 = 10_000;
 const LONG_TTL_EXTEND_TO: u32 = 6_000_000;
 
 #[contracterror]
