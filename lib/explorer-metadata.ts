@@ -49,17 +49,35 @@ export function clearExplorerMetadataCacheForTests(): void {
   metadataCache.clear()
 }
 
+
+function u32be(value: number): Buffer {
+  const out = Buffer.alloc(4)
+  out.writeUInt32BE(value)
+  return out
+}
+
+function u64be(value: bigint): Buffer {
+  const out = Buffer.alloc(8)
+  out.writeBigUInt64BE(value)
+  return out
+}
+
 export function computeExplorerMetadataDigest(input: {
   collectionId: number
   name: string
   externalUrl: string
 }): string {
-  const canonical = JSON.stringify({
-    collectionId: input.collectionId,
-    name: input.name,
-    externalUrl: input.externalUrl,
-  })
-  return createHash("sha256").update(canonical, "utf8").digest("hex")
+  const encoder = new TextEncoder()
+  const name = encoder.encode(input.name)
+  const url = encoder.encode(input.externalUrl)
+  const canonical = Buffer.concat([
+    u64be(BigInt(input.collectionId)),
+    u32be(name.length),
+    Buffer.from(name),
+    u32be(url.length),
+    Buffer.from(url),
+  ])
+  return createHash("sha256").update(canonical).digest("hex")
 }
 
 async function defaultSorobanExplorerAdapter(
