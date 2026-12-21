@@ -1,20 +1,43 @@
 import { timingSafeEqual } from "node:crypto"
 import type { NextRequest } from "next/server"
 
-/**
- * Operator check for the phase-142/143/146/147 routes.
- *
- * The older moderation route admits every caller when PHASE_ADMIN_KEY is
- * unset. These routes publish shows, expose moderation queues and override AI
- * decisions, so they fail closed instead: no configured key, no access.
- */
-export type AdminKeyResult = "ok" | "unconfigured" | "denied"
+export type AdminAuthScheme = "x-admin-key" | "bearer"
+export type AdminAuthorization = {
+  status: "ok" | "unconfigured" | "denied"
+  operatorId: string | null
+  authScheme: AdminAuthScheme | null
+}
 
-export function checkAdminKey(request: NextRequest): AdminKeyResult {
-  const expected = process.env.PHASE_ADMIN_KEY?.trim()
-  if (!expected) return "unconfigured"
-  const provided = request.headers.get("x-admin-key")?.trim() ?? ""
+function matchesSecret(provided: string, expected: string): boolean {
   const a = Buffer.from(provided, "utf8")
   const b = Buffer.from(expected, "utf8")
-  return a.length === b.length && timingSafeEqual(a, b) ? "ok" : "denied"
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+/** Shared, fail-closed operator authorization for both supported admin secrets. */
+export function authorizeAdminRequest(request: NextRequest): AdminAuthorization {
+  const phaseKey = process.env.PHASE_ADMIN_KEY?.trim() ?? ""
+  const apiToken = process.env.ADMIN_API_TOKEN?.trim() ?? ""
+  if (!phaseKey && !apiToken) {
+    return { status: "unconfigured", operatorId: null, authScheme: null }
+  }
+
+  const headerKey = request.headers.get("x-admin-key")?.trim() ?? ""
+  const authorization = request.headers.get("authorization") ?? ""
+  const bearer = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : ""
+  const keyOk = Boolean(phaseKey && headerKey && matchesSecret(headerKey, phaseKey))
+  const bearerOk = Boolean(apiToken && bearer && matchesSecret(bearer, apiToken))
+  if (!keyOk && !bearerOk) {
+    return { status: "denied", operatorId: null, authScheme: null }
+  }
+
+  return {
+    status: "ok",
+    operatorId: request.headers.get("x-operator-id")?.trim() || null,
+    authScheme: keyOk ? "x-admin-key" : "bearer",
+  }
+}
+
+export function checkAdminKey(request: NextRequest): "ok" | "unconfigured" | "denied" {
+  return authorizeAdminRequest(request).status
 }
