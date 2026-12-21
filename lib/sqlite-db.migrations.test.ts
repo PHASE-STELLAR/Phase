@@ -35,6 +35,32 @@ describe("runSqliteMigrations", () => {
     expect(second).toEqual(first)
   })
 
+  it("upgrades a legacy v0 signals table without losing existing rows", () => {
+    db = new DatabaseSync(":memory:")
+    runSqliteMigrations(db)
+    db.prepare(`
+      INSERT INTO signals (id, author_wallet, author_display, channel, title, body, created_at, signature)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("legacy-signal", "GLEGACY", "Legacy author", "general", "Legacy title", "Legacy body", 123, "legacy-signature")
+
+    // Recreate the pre-migration shape: no user_version, no ledger, and no
+    // signature/version columns added by the initial migration.
+    db.exec("ALTER TABLE signals DROP COLUMN signature_verified;")
+    db.exec("ALTER TABLE signals DROP COLUMN version;")
+    db.exec("DROP TABLE schema_migrations;")
+    db.exec("PRAGMA user_version = 0;")
+
+    runSqliteMigrations(db)
+
+    expect(db.prepare("SELECT id, title, body, version, signature_verified FROM signals WHERE id = ?").get("legacy-signal")).toMatchObject({
+      id: "legacy-signal",
+      title: "Legacy title",
+      body: "Legacy body",
+      version: 1,
+      signature_verified: 0,
+    })
+  })
+
   it("rejects a database schema newer than the application", () => {
     db = new DatabaseSync(":memory:")
     db.exec("PRAGMA user_version = 99")
