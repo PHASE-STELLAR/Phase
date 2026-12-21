@@ -4,6 +4,7 @@ import {
   exportUserDataBundle,
   DataPortabilityError,
 } from "@/lib/data-portability";
+import { authorizeAdminRequest } from "@/lib/admin-key";
 
 export const dynamic = "force-dynamic";
 
@@ -27,10 +28,9 @@ export async function GET(request: NextRequest) {
   const actingWallet =
     request.headers.get("x-wallet-address")?.trim() ||
     request.headers.get("acting_wallet")?.trim();
-  const adminKey = process.env.PHASE_ADMIN_KEY?.trim();
-  const providedAdminKey = request.headers.get("x-admin-key")?.trim();
+  const adminAuthorized = authorizeAdminRequest(request).status === "ok";
 
-  if (actingWallet && actingWallet !== wallet && providedAdminKey !== adminKey) {
+  if (actingWallet && actingWallet !== wallet && !adminAuthorized) {
     return NextResponse.json(
       { error: "Unauthorized: caller wallet does not match export target" },
       { status: 403 },
