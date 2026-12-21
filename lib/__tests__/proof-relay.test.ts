@@ -19,6 +19,7 @@ beforeEach(() => {
   vi.stubEnv("PHASE_SERVER_DATA_DIR", dir)
   vi.stubEnv("STELLAR_NETWORK", "testnet")
   vi.stubEnv("PHASE_PROOF_RELAY_CONTRACT_ID", "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM")
+  vi.stubEnv("STELLAR_NETWORK_PASSPHRASE", "Test SDF Network ; September 2015")
   vi.stubEnv("FEATURE_PHASE_249", "0")
   vi.stubEnv("NEXT_PUBLIC_FEATURE_PHASE_249", "0")
   resetDbForTests()
