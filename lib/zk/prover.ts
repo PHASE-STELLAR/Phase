@@ -2,6 +2,14 @@ export type Poseidon2 = (inputs: [bigint, bigint]) => bigint
 export type Poseidon4 = (inputs: [bigint, bigint, bigint, bigint]) => bigint
 export type Sha256 = (input: Uint8Array) => Promise<Uint8Array>
 
+export const BN254_SCALAR_MODULUS = 21888242871839275222246405745257275088548364400416034343698204186575808495617n
+
+function assertFieldElement(value: bigint): void {
+  if (value < 0n || value >= BN254_SCALAR_MODULUS) {
+    throw new Error("Input is outside the BN254 scalar field.")
+  }
+}
+
 export async function addressHashToField(strkey: string, sha256: Sha256): Promise<bigint> {
   const digest = await sha256(new TextEncoder().encode(strkey))
   if (digest.length !== 32) throw new Error("SHA-256 must return 32 bytes.")
@@ -15,6 +23,8 @@ export function privateAllowlistNullifier(
   secret: bigint,
   collectionId: bigint,
 ): bigint {
+  assertFieldElement(secret)
+  assertFieldElement(collectionId)
   return poseidon2([secret, collectionId])
 }
 
@@ -25,9 +35,10 @@ export function sealedBidCommitment(
   bidderHash: bigint,
   auctionId: bigint,
 ): bigint {
-  if (bid < 0n || salt < 0n || bidderHash < 0n || auctionId < 0n) {
-    throw new Error("Poseidon inputs must be non-negative field elements.")
-  }
+  assertFieldElement(bid)
+  assertFieldElement(salt)
+  assertFieldElement(bidderHash)
+  assertFieldElement(auctionId)
   return poseidon4([bid, salt, bidderHash, auctionId])
 }
 
