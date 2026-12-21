@@ -60,6 +60,7 @@ export interface BrowserGroth16Prover {
 
 export type AllowlistWitness = {
   collectionId: bigint
+  root: bigint
   claimantHash: bigint
   secret: bigint
   siblings: bigint[]
@@ -81,6 +82,7 @@ export function buildAllowlistWitness(input: AllowlistWitness): Record<string, s
   }
   return {
     collectionId: input.collectionId.toString(),
+    root: input.root.toString(),
     claimantHash: input.claimantHash.toString(),
     secret: input.secret.toString(),
     siblings: input.siblings.map(String),
@@ -108,6 +110,9 @@ export function buildAuctionWitness(input: {
   winnerHash: bigint
   bids: AuctionBidWitness[]
 }): Record<string, string | string[]> {
+  assertFieldElement(input.auctionId)
+  assertFieldElement(input.winnerBid)
+  assertFieldElement(input.winnerHash)
   if (input.bids.length < 1 || input.bids.length > 16) {
     throw new Error("Auction witness must contain between 1 and 16 bids.")
   }
