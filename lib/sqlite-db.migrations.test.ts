@@ -61,6 +61,13 @@ describe("runSqliteMigrations", () => {
     })
   })
 
+  it("rejects a changed migration checksum on a versioned database", () => {
+    db = new DatabaseSync(":memory:")
+    runSqliteMigrations(db)
+    db.prepare("UPDATE schema_migrations SET checksum = ? WHERE version = 1").run("tampered")
+    expect(() => runSqliteMigrations(db!)).toThrow(/checksum does not match/)
+  })
+
   it("rejects a database schema newer than the application", () => {
     db = new DatabaseSync(":memory:")
     db.exec("PRAGMA user_version = 99")
