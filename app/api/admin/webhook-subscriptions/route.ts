@@ -1,5 +1,6 @@
 import { serverLog } from "@/lib/server-logger"
 import { NextRequest, NextResponse } from "next/server"
+import { authorizeAdminRequest } from "@/lib/admin-key"
 import { isPhase215Enabled } from "@/lib/webhook-subscriptions"
 import {
   createSubscription,
@@ -22,18 +23,7 @@ import {
 export const dynamic = "force-dynamic"
 
 function validateAdminAuth(req: NextRequest): boolean {
-  const authHeader = req.headers.get("authorization")
-  const adminToken = process.env.ADMIN_API_TOKEN?.trim()
-
-  if (!adminToken) {
-    serverLog.warn("[admin/webhook-subscriptions] ADMIN_API_TOKEN not configured")
-    return false
-  }
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return false
-  }
-  const token = authHeader.substring(7)
-  return token === adminToken
+  return authorizeAdminRequest(req).status === "ok"
 }
 
 export async function GET(req: NextRequest) {
