@@ -61,6 +61,7 @@ export interface BrowserGroth16Prover {
 export type AllowlistWitness = {
   collectionId: bigint
   root: bigint
+  nullifier: bigint
   claimantHash: bigint
   secret: bigint
   siblings: bigint[]
@@ -83,6 +84,7 @@ export function buildAllowlistWitness(input: AllowlistWitness): Record<string, s
   return {
     collectionId: input.collectionId.toString(),
     root: input.root.toString(),
+    nullifier: input.nullifier.toString(),
     claimantHash: input.claimantHash.toString(),
     secret: input.secret.toString(),
     siblings: input.siblings.map(String),
