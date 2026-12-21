@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { authorizeAdminRequest } from "@/lib/admin-key"
+import { adminAuthorizationFailure } from "@/lib/admin-key"
 import { testWebhooks } from "@/lib/webhook-alerts"
 
 /**
@@ -9,17 +9,16 @@ import { testWebhooks } from "@/lib/webhook-alerts"
 
 export const dynamic = 'force-dynamic'
 
-function validateAdminAuth(req: NextRequest): boolean {
-  return authorizeAdminRequest(req).status === "ok"
+function validateAdminAuth(req: NextRequest): NextResponse | null {
+  const failure = adminAuthorizationFailure(req)
+  return failure
+    ? NextResponse.json({ error: failure.error }, { status: failure.status })
+    : null
 }
 
 export async function POST(req: NextRequest) {
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 }
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   try {
     const result = await testWebhooks()
