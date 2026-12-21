@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { authorizeAdminRequest } from "@/lib/admin-key"
 import { isPhase216Enabled, revokeLicense } from "@/lib/license-revocation"
 
 /**
@@ -11,9 +12,7 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 function validateAdminAuth(req: NextRequest): boolean {
-  const token = process.env.ADMIN_API_TOKEN?.trim()
-  if (!token) return false
-  return req.headers.get("authorization") === `Bearer ${token}`
+  return authorizeAdminRequest(req).status === "ok"
 }
 
 export async function POST(
