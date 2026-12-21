@@ -3,7 +3,7 @@
 import { albedoImplicitTxAllowed, isAlbedoSelectedInKit } from "@/lib/albedo-intent-client"
 import { isXBullSelected } from "@/lib/xbull-adapter"
 import { useCallback, useEffect, useState } from "react"
-import { createPortal } from "react-dom"
+import { FaucetHelpModal } from "@/components/faucet/help-modal"
 import { isHardwareWalletSelected, signTransaction } from "@/lib/stellar-wallet-kit"
 
 import { toast } from "sonner"
@@ -600,52 +600,7 @@ export function LiquidityFaucetControl({
   const missionReadyCount = missionRewards.filter((r) => r?.claimable).length
   const missionClaimedCount = missionRewards.filter((r) => Boolean(r?.claimedAt)).length
 
-  const helpModal =
-    helpOpen && typeof document !== "undefined"
-      ? createPortal(
-          <div
-            className="fixed inset-0 z-[500] flex items-center justify-center p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="liq-rewards-help-title"
-          >
-            <button
-              type="button"
-              className="absolute inset-0 bg-black/75 backdrop-blur-[2px]"
-              aria-label={ch.rewardsHelpClose}
-              onClick={() => setHelpOpen(false)}
-            />
-            <div className="relative max-h-[min(85vh,32rem)] w-full max-w-md overflow-y-auto rounded-lg border border-cyan-500/45 bg-[oklch(0.078_0.022_218)] p-4 shadow-[0_0_48px_rgba(34,211,238,0.12)] sm:p-5">
-              <div className="mb-3 flex items-start justify-between gap-3 border-b border-cyan-500/20 pb-3">
-                <h2
-                  id="liq-rewards-help-title"
-                  className="tactical-phosphor text-left text-sm font-bold uppercase tracking-[0.2em] text-cyan-100"
-                >
-                  {ch.rewardsHelpModalTitle}
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setHelpOpen(false)}
-                  className="tactical-phosphor shrink-0 rounded border border-cyan-500/40 px-2 py-1 text-[10px] font-semibold uppercase tracking-widest text-cyan-200 hover:border-cyan-300 hover:text-white"
-                >
-                  {ch.rewardsHelpClose}
-                </button>
-              </div>
-              <div className="space-y-4 text-[13px] leading-relaxed text-cyan-100/88">
-                <div>
-                  <h3 className="mb-1.5 text-xs font-bold uppercase tracking-[0.18em] text-cyan-300">{ch.rewardsHelpLiqTitle}</h3>
-                  <p className="whitespace-pre-line text-cyan-100/82">{ch.rewardsHelpLiqBody}</p>
-                </div>
-                <div>
-                  <h3 className="mb-1.5 text-xs font-bold uppercase tracking-[0.18em] text-cyan-300">{ch.rewardsHelpQuestsTitle}</h3>
-                  <p className="whitespace-pre-line text-cyan-100/82">{ch.rewardsHelpQuestsBody}</p>
-                </div>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )
-      : null
+  const helpModal = <FaucetHelpModal open={helpOpen} copy={ch} onClose={() => setHelpOpen(false)} />
 
   const showHeader = !omitHeader
   const showLiquidityLane = !omitLiquidityLane
