@@ -8,7 +8,7 @@ use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, token, vec, Address,
     Bytes, BytesN, Env, Symbol, U256, Vec,
 };
-use soroban_sdk::crypto::bn254::{Bn254Fr, Bn254G1Affine, Bn254G2Affine};
+use soroban_sdk::crypto::bn254::{Fr as Bn254Fr, Bn254G1Affine, Bn254G2Affine};
 
 const MAX_BIDS: u32 = 16;
 const TTL_THRESHOLD: u32 = 1_000;
