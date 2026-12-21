@@ -1,5 +1,5 @@
-import { serverLog } from "@/lib/server-logger"
 import { NextRequest, NextResponse } from "next/server"
+import { authorizeAdminRequest } from "@/lib/admin-key"
 import {
   getQuestRegistry,
   updateQuestDefinition,
@@ -25,20 +25,7 @@ export const dynamic = 'force-dynamic'
 
 // Simple admin authentication - replace with proper auth in production
 function validateAdminAuth(req: NextRequest): boolean {
-  const authHeader = req.headers.get("authorization")
-  const adminToken = process.env.ADMIN_API_TOKEN?.trim()
-  
-  if (!adminToken) {
-    serverLog.warn("[admin/quests] ADMIN_API_TOKEN not configured - admin API disabled")
-    return false
-  }
-  
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return false
-  }
-  
-  const token = authHeader.substring(7)
-  return token === adminToken
+  return authorizeAdminRequest(req).status === "ok"
 }
 
 /**
