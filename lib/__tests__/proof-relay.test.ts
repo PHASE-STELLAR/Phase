@@ -103,7 +103,7 @@ describe("phase-249 proof-relay verification integration (#700)", () => {
     for (const call of logSpy.mock.calls) {
       const line = String(call[0])
       expect(line).not.toContain("phase_settled")
-      expect(line).not.toContain(TESTNET_PROOF_FIXTURE.signatures[0])
+      expect(line).not.toContain(TESTNET_PROOF_FIXTURE.signatures[0].signature)
     }
   })
 
