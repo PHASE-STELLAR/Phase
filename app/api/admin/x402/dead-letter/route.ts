@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { checkAdminKey } from "@/lib/admin-key"
+import { authorizeAdminRequest } from "@/lib/admin-key"
 import { isFeatureEnabled } from "@/lib/feature-flags"
 import {
   listDeadLetterQueue,
@@ -14,10 +14,7 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 function isAuthorized(req: NextRequest): boolean {
-  if (checkAdminKey(req) === "ok") return true
-  const adminKey = process.env.PHASE_ADMIN_KEY?.trim()
-  if (adminKey && req.headers.get("x-admin-key")?.trim() === adminKey) return true
-  return false
+  return authorizeAdminRequest(req).status === "ok"
 }
 
 export async function GET(req: NextRequest) {
