@@ -40,7 +40,7 @@ jobs:
         run: cargo mutants --no-shuffle --in-place --output "$RUNNER_TEMP"
       - name: Upload mutation report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mutants-${{ matrix.crate }}
           path: ${{ runner.temp }}/mutants.out
