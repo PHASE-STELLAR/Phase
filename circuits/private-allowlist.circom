@@ -21,18 +21,18 @@ template PrivateAllowlist(depth) {
     nullifier <== nullifierHash.out;
 
     signal nodes[depth + 1];
+    signal left[depth];
+    signal right[depth];
     nodes[0] <== leaf.out;
 
     component levelHash[depth];
     for (var i = 0; i < depth; i++) {
         pathIndices[i] * (pathIndices[i] - 1) === 0;
-        signal left;
-        signal right;
-        left <== nodes[i] + pathIndices[i] * (siblings[i] - nodes[i]);
-        right <== siblings[i] + pathIndices[i] * (nodes[i] - siblings[i]);
+        left[i] <== nodes[i] + pathIndices[i] * (siblings[i] - nodes[i]);
+        right[i] <== siblings[i] + pathIndices[i] * (nodes[i] - siblings[i]);
         levelHash[i] = Poseidon(2);
-        levelHash[i].inputs[0] <== left;
-        levelHash[i].inputs[1] <== right;
+        levelHash[i].inputs[0] <== left[i];
+        levelHash[i].inputs[1] <== right[i];
         nodes[i + 1] <== levelHash[i].out;
     }
     nodes[depth] === root;
