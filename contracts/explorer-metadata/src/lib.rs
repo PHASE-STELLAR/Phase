@@ -70,6 +70,9 @@ impl PhaseExplorerMetadata {
         collection_name: String,
         external_url: String,
     ) -> Result<(), ExplorerError> {
+        if !env.storage().instance().has(&DataKey::Admin) {
+            return Err(ExplorerError::NotAuthorized);
+        }
         caller.require_auth();
         if collection_name.len() == 0 || external_url.len() == 0
             || collection_name.len() > 256 || external_url.len() > 1024
@@ -171,5 +174,5 @@ pub fn metadata_digest(env: &Env, collection_id: u64, name: &String, url: &Strin
     bytes.append(&name_bytes);
     bytes.append(&Bytes::from_slice(env, &(url_bytes.len() as u32).to_be_bytes()));
     bytes.append(&url_bytes);
-    env.crypto().sha256(&bytes)
+    env.crypto().sha256(&bytes).to_bytes()
 }
