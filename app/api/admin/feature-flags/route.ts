@@ -51,7 +51,6 @@ export async function GET(req: NextRequest) {
     );
   }
   if (!isAuthorizedAdmin(req)) {
-    incSecurityCounter("admin_unauthorized_access")
     return NextResponse.json(
       { error: "Unauthorized — valid admin key or token required", code: "UNAUTHORIZED" },
       { status: 401 },
