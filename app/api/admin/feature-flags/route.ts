@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { authorizeAdminRequest } from "@/lib/admin-key";
+import { adminAuthorizationFailure } from "@/lib/admin-key";
 import {
   ALL_FEATURE_FLAGS,
   FeatureFlagOpsError,
@@ -29,8 +29,11 @@ export const dynamic = "force-dynamic";
 
 type FlagOpsStore = Record<string, FeatureFlagRule>;
 
-function isAuthorizedAdmin(req: NextRequest): boolean {
-  return authorizeAdminRequest(req).status === "ok"
+function isAuthorizedAdmin(req: NextRequest): NextResponse | null {
+  const failure = adminAuthorizationFailure(req)
+  return failure
+    ? NextResponse.json({ error: failure.error }, { status: failure.status })
+    : null
 }
 
 function getOperatorIdentity(req: NextRequest): string {
@@ -50,12 +53,8 @@ export async function GET(req: NextRequest) {
       { status: 404 },
     );
   }
-  if (!isAuthorizedAdmin(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized — valid admin key or token required", code: "UNAUTHORIZED" },
-      { status: 401 },
-    );
-  }
+  const authFailure = isAuthorizedAdmin(req)
+  if (authFailure) return authFailure
 
   await hydrateFromSidecar();
   const wallet = req.nextUrl.searchParams.get("wallet")?.trim() || null;
@@ -84,13 +83,8 @@ export async function POST(req: NextRequest) {
       { status: 404 },
     );
   }
-  if (!isAuthorizedAdmin(req)) {
-    incSecurityCounter("admin_unauthorized_access")
-    return NextResponse.json(
-      { error: "Unauthorized — valid admin key or token required", code: "UNAUTHORIZED" },
-      { status: 401 },
-    );
-  }
+  const authFailure = isAuthorizedAdmin(req)
+  if (authFailure) return authFailure
 
   let body: Record<string, unknown>;
   try {
