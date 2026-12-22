@@ -1,9 +1,11 @@
 "use client"
 
 import { useState } from "react"
+import { useRouter } from "next/navigation"
 import { useWallet } from "@/components/wallet-provider"
 import { useLang } from "@/components/lang-context"
 import { WalletAvatar } from "@/components/wallet-avatar"
+import { signSignalPayload } from "@/lib/viewer-signature"
 import type { SignalReply } from "@/lib/signal-store"
 import { useSignalCRDT } from "./use-signal-crdt"
 
@@ -16,17 +18,23 @@ const copy = {
     ctaBusy: "[ SENDING… ]",
     noWallet: "[ CONNECT_WALLET_TO_REPLY ]",
     walletBadge: "✓ WALLET",
-    draftTitle: "COLLABORATIVE_LORE_DRAFT",
-    draftTitleLabel: "TITLE",
-    draftBodyLabel: "BODY",
-    draftCommit: "[ COMMIT_DRAFT ]",
+    verifiedBadge: "✓ VERIFIED",
+    conflict: "[ SIGNAL_CHANGED_REFRESH_AND_RETRY ]",
+    draft: "COLLABORATIVE LORE DRAFT",
+    draftTitlePlaceholder: "Draft title…",
+    draftBodyPlaceholder: "Draft body…",
+    draftNoWallet: "[ CONNECT_WALLET_TO_EDIT_DRAFT ]",
+    draftCommit: "[ COMMIT_REVISION ]",
     draftCommitting: "[ COMMITTING… ]",
+    draftCommitted: "[ REVISION_COMMITTED ]",
+    draftConflict: "[ SIGNAL_CHANGED_DRAFT_MERGED_RETRY_COMMIT ]",
+    draftSyncing: "SYNCING",
+    draftSynced: "SYNCED",
+    draftOffline: "OFFLINE",
     draftPending: "pending",
     draftContributors: "contributors",
-    draftCommitted: "[ DRAFT_COMMITTED ]",
-    draftConflict: "Signal changed since this draft started. Reload before committing again.",
-    draftDisabled: "[ CONNECT_WALLET_TO_EDIT_DRAFT ]",
-    replyConflict: "Signal changed. Reload the page and try again.",
+    draftNote:
+      "Concurrent edits merge. Committing publishes a new revision with full edit history.",
   },
   es: {
     replies: "RESPUESTAS",
@@ -36,17 +44,23 @@ const copy = {
     ctaBusy: "[ ENVIANDO… ]",
     noWallet: "[ CONECTAR_WALLET_PARA_RESPONDER ]",
     walletBadge: "✓ WALLET",
-    draftTitle: "BORRADOR_COLABORATIVO_DE_LORE",
-    draftTitleLabel: "TÍTULO",
-    draftBodyLabel: "CUERPO",
-    draftCommit: "[ CONFIRMAR_BORRADOR ]",
-    draftCommitting: "[ CONFIRMANDO… ]",
+    verifiedBadge: "✓ VERIFICADO",
+    conflict: "[ SEÑAL_ACTUALIZADA_REFRESCA_Y_REINTENTA ]",
+    draft: "BORRADOR DE LORE COLABORATIVO",
+    draftTitlePlaceholder: "Título del borrador…",
+    draftBodyPlaceholder: "Cuerpo del borrador…",
+    draftNoWallet: "[ CONECTAR_WALLET_PARA_EDITAR_BORRADOR ]",
+    draftCommit: "[ PUBLICAR_REVISIÓN ]",
+    draftCommitting: "[ PUBLICANDO… ]",
+    draftCommitted: "[ REVISIÓN_PUBLICADA ]",
+    draftConflict: "[ SEÑAL_ACTUALIZADA_BORRADOR_FUSIONADO_REINTENTA ]",
+    draftSyncing: "SINCRONIZANDO",
+    draftSynced: "SINCRONIZADO",
+    draftOffline: "SIN CONEXIÓN",
     draftPending: "pendientes",
-    draftContributors: "contribuyentes",
-    draftCommitted: "[ BORRADOR_CONFIRMADO ]",
-    draftConflict: "La señal cambió desde que empezó este borrador. Recargá antes de confirmar de nuevo.",
-    draftDisabled: "[ CONECTAR_WALLET_PARA_EDITAR_BORRADOR ]",
-    replyConflict: "La señal cambió. Recargá la página e intentá de nuevo.",
+    draftContributors: "colaboradores",
+    draftNote:
+      "Las ediciones concurrentes se fusionan. Publicar crea una nueva revisión con historial completo.",
   },
 }
 
@@ -62,34 +76,39 @@ function timeAgo(ts: number): string {
 
 type Props = {
   signalId: string
+  initialSignalVersion: number
   initialReplies: SignalReply[]
-  initialVersion?: number
-  initialTitle?: string
-  initialBody?: string
+}
+
+type PostReplyResponse = {
+  reply?: SignalReply
+  error?: string
+  current_version?: number
 }
 
 export function SignalDetailClient({
   signalId,
+  initialSignalVersion,
   initialReplies,
-  initialVersion = 1,
 }: Props) {
   const { address } = useWallet()
   const { lang } = useLang()
+  const router = useRouter()
   const t = copy[lang] ?? copy.en
 
   const [replies, setReplies] = useState<SignalReply[]>(initialReplies)
+  const [signalVersion, setSignalVersion] = useState(initialSignalVersion)
   const [replyBody, setReplyBody] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [signalVersion, setSignalVersion] = useState(initialVersion)
-  const [draftBusy, setDraftBusy] = useState(false)
-  const [draftError, setDraftError] = useState<string | null>(null)
-  const [draftNotice, setDraftNotice] = useState<string | null>(null)
+  const [conflict, setConflict] = useState(false)
 
-  const crdt = useSignalCRDT(signalId, {
-    initialVersion,
-    wallet: address ?? null,
-  })
+  // phase-141: collaborative lore draft. The hook is inert while the flag is off,
+  // so the panel below and the Yjs dependency are both absent by default.
+  const draft = useSignalCRDT(signalId, { initialVersion: initialSignalVersion, wallet: address })
+  const [committing, setCommitting] = useState(false)
+  const [committed, setCommitted] = useState<number | null>(null)
+  const [commitError, setCommitError] = useState<string | null>(null)
 
   const baseInput =
     "w-full bg-transparent border border-[var(--color-border-tertiary)] font-mono text-[12px] text-foreground px-3 py-2 focus:outline-none focus:border-[#7F77DD] transition-colors placeholder:text-muted-foreground/40 resize-none"
@@ -97,33 +116,36 @@ export function SignalDetailClient({
   async function handleReply() {
     if (!address || !replyBody.trim()) return
     setError(null)
+    setConflict(false)
     setBusy(true)
     try {
+      const timestamp = Date.now()
+      const replyBodyTrimmed = replyBody.trim()
+      const signature = await signSignalPayload(
+        { title: "", body: replyBodyTrimmed, timestamp },
+        address,
+      )
       const res = await fetch(`/api/signals/${signalId}/replies`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          body: replyBody.trim(),
+          body: replyBodyTrimmed,
           wallet: address,
           // TODO: replace provisional signature with Freighter signMessage when available
           signature: address,
           parent_version: signalVersion,
         }),
       })
-      const data = (await res.json().catch(() => ({}))) as {
-        reply?: SignalReply
-        error?: string
-        current_version?: number
+      const data = (await res.json().catch(() => ({}))) as PostReplyResponse
+      if (res.status === 409) {
+        if (typeof data.current_version === "number") {
+          setSignalVersion(data.current_version)
+        }
+        setConflict(true)
+        return
       }
       if (!res.ok || !data.reply) {
-        if (res.status === 409) {
-          if (typeof data.current_version === "number") {
-            setSignalVersion(data.current_version)
-          }
-          setError(t.replyConflict)
-        } else {
-          setError(data.error ?? "Reply failed")
-        }
+        setError(data.error ?? "Reply failed")
         return
       }
       setReplies((prev) => [...prev, data.reply!])
@@ -136,103 +158,107 @@ export function SignalDetailClient({
   }
 
   async function handleCommitDraft() {
-    setDraftError(null)
-    setDraftNotice(null)
-    setDraftBusy(true)
+    setCommitting(true)
+    setCommitError(null)
     try {
-      const result = await crdt.commit()
+      const result = await draft.commit()
       if (result.ok) {
+        setCommitted(result.version)
         setSignalVersion(result.version)
-        setDraftNotice(t.draftCommitted)
+        // The title and body are rendered server-side, so the committed revision
+        // only appears once the server component re-runs.
+        router.refresh()
         return
       }
-      if (result.status === 409) {
-        if (typeof result.currentVersion === "number") {
-          setSignalVersion(result.currentVersion)
-        }
-        setDraftError(t.draftConflict)
-        return
+      if (typeof result.currentVersion === "number") {
+        setSignalVersion(result.currentVersion)
       }
-      setDraftError(result.error)
+      setCommitError(result.error)
     } finally {
-      setDraftBusy(false)
+      setCommitting(false)
     }
   }
 
   return (
     <div className="mt-6 flex flex-col gap-4">
-      {crdt.enabled && (
-        <section
-          className="border border-[var(--color-border-tertiary)] p-4 flex flex-col gap-3"
-          style={{ background: "var(--color-background-primary)" }}
-        >
+      {draft.enabled && (
+        <div className="border border-[#534AB7]/50 p-4 flex flex-col gap-3">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-muted-foreground/60">
-              {t.draftTitle}
+            <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-[#7F77DD]">
+              {t.draft}
             </span>
-            <span className="font-mono text-[8px] text-muted-foreground/50">
-              {crdt.status}
+            <span className="ml-auto font-mono text-[8px] uppercase tracking-widest text-muted-foreground/50">
+              {draft.status === "synced"
+                ? t.draftSynced
+                : draft.status === "offline"
+                  ? t.draftOffline
+                  : t.draftSyncing}
+              {draft.pending > 0 ? ` · ${draft.pending} ${t.draftPending}` : ""}
+              {draft.contributors.length > 0
+                ? ` · ${draft.contributors.length} ${t.draftContributors}`
+                : ""}
             </span>
-            {crdt.pending > 0 && (
-              <span className="font-mono text-[8px] text-muted-foreground/50">
-                {crdt.pending} {t.draftPending}
-              </span>
-            )}
-            {crdt.contributors.length > 0 && (
-              <span className="font-mono text-[8px] text-muted-foreground/50">
-                {crdt.contributors.length} {t.draftContributors}
-              </span>
-            )}
           </div>
 
-          {!crdt.canEdit ? (
-            <div className="py-2 text-center font-mono text-[10px] tracking-widest text-muted-foreground">
-              {t.draftDisabled}
+          {draft.canEdit ? (
+            <div className="flex flex-col gap-2">
+              <input
+                value={draft.title}
+                maxLength={200}
+                onChange={(e) => draft.setTitle(e.target.value)}
+                placeholder={t.draftTitlePlaceholder}
+                className={baseInput}
+              />
+              <textarea
+                rows={6}
+                value={draft.body}
+                onChange={(e) => draft.setBody(e.target.value)}
+                placeholder={t.draftBodyPlaceholder}
+                className={baseInput}
+              />
             </div>
           ) : (
-            <>
-              <label className="flex flex-col gap-1">
-                <span className="font-mono text-[8px] uppercase tracking-widest text-muted-foreground/60">
-                  {t.draftTitleLabel}
-                </span>
-                <input
-                  value={crdt.title}
-                  onChange={(e) => crdt.setTitle(e.target.value)}
-                  maxLength={120}
-                  className={baseInput}
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="font-mono text-[8px] uppercase tracking-widest text-muted-foreground/60">
-                  {t.draftBodyLabel}
-                </span>
-                <textarea
-                  rows={4}
-                  value={crdt.body}
-                  onChange={(e) => crdt.setBody(e.target.value)}
-                  maxLength={1000}
-                  className={baseInput}
-                />
-              </label>
-              {(draftError || crdt.error) && (
-                <p className="font-mono text-[10px] text-destructive">
-                  {draftError ?? crdt.error}
-                </p>
-              )}
-              {draftNotice && (
-                <p className="font-mono text-[10px] text-[#7F77DD]">{draftNotice}</p>
-              )}
-              <button
-                type="button"
-                disabled={draftBusy || crdt.pending > 0}
-                onClick={handleCommitDraft}
-                className="self-end border border-[#534AB7] bg-[#534AB7]/10 px-5 py-1.5 font-mono text-[10px] uppercase tracking-widest text-[#7F77DD] hover:bg-[#534AB7]/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {draftBusy ? t.draftCommitting : t.draftCommit}
-              </button>
-            </>
+            <div className="flex flex-col gap-2">
+              <p className="font-mono text-[11px] text-muted-foreground whitespace-pre-wrap">
+                {draft.body}
+              </p>
+              <p className="font-mono text-[10px] tracking-widest text-muted-foreground/60">
+                {t.draftNoWallet}
+              </p>
+            </div>
           )}
-        </section>
+
+          {draft.contributors.length > 0 && (
+            <div className="flex items-center gap-2 flex-wrap">
+              {draft.contributors.map((c) => (
+                <span key={c.wallet} className="flex items-center gap-1 font-mono text-[9px] text-muted-foreground/60">
+                  <WalletAvatar wallet={c.wallet} displayName="" size={16} />
+                  {c.wallet.slice(0, 4)}…{c.wallet.slice(-4)} · {c.updates}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <p className="font-mono text-[9px] leading-relaxed text-muted-foreground/50">{t.draftNote}</p>
+
+          {(draft.error || commitError) && (
+            <p className="font-mono text-[10px] text-destructive">{commitError ?? draft.error}</p>
+          )}
+          {committed !== null && !commitError && (
+            <p className="font-mono text-[10px] text-[#0F6E56]">
+              {t.draftCommitted} · v{committed}
+            </p>
+          )}
+
+          <button
+            type="button"
+            disabled={!draft.canEdit || committing}
+            onClick={handleCommitDraft}
+            className="self-end border border-[#534AB7] bg-[#534AB7]/10 px-5 py-1.5 font-mono text-[10px] uppercase tracking-widest text-[#7F77DD] hover:bg-[#534AB7]/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {committing ? t.draftCommitting : t.draftCommit}
+          </button>
+        </div>
       )}
 
       <div className="font-mono text-[9px] uppercase tracking-[0.18em] text-muted-foreground/60">
@@ -262,9 +288,13 @@ export function SignalDetailClient({
                 </span>
                 <span
                   className="font-mono text-[8px] px-1 py-0.5"
-                  style={{ background: "#EEEDFE", color: "#534AB7" }}
+                  style={
+                    r.signature_verified
+                      ? { background: "#E1F5EE", color: "#0F6E56" }
+                      : { background: "#EEEDFE", color: "#534AB7" }
+                  }
                 >
-                  {t.walletBadge}
+                  {r.signature_verified ? t.verifiedBadge : t.walletBadge}
                 </span>
                 <span className="ml-auto font-mono text-[9px] text-muted-foreground/40">
                   {timeAgo(r.created_at)}
@@ -296,6 +326,9 @@ export function SignalDetailClient({
             />
             {error && (
               <p className="font-mono text-[10px] text-destructive">{error}</p>
+            )}
+            {conflict && (
+              <p className="font-mono text-[10px] text-[#7F77DD]">{t.conflict}</p>
             )}
             <button
               type="button"

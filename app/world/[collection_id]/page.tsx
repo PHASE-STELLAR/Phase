@@ -15,6 +15,11 @@ import {
   buildPhaseTokenMetadataJson,
   publicPhaseSiteBaseUrl,
 } from "@/lib/phase-nft-metadata-build"
+import { preparePhaseStreaming } from "@/lib/phase-streaming"
+import { createOwnerReadBatcher, isOwnerReadBatchingEnabled } from "@/lib/owner-read-batcher"
+import { IpfsDisplayImg } from "@/components/ipfs-display-img"
+
+export const dynamic = "force-dynamic"
 
 const navLink =
   "inline-flex min-h-[36px] items-center border border-zinc-700 bg-zinc-900/60 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-widest text-zinc-400 transition-colors hover:border-violet-500/50 hover:text-violet-300"
@@ -86,7 +91,40 @@ type WorldNFT = {
   narrativeTimestamp: number | null
 }
 
+function StoryTimelineVisualizer({
+  narratives,
+}: {
+  narratives: Array<WorldNFT & { narrative: string }>
+}) {
+  const sorted = [...narratives].sort(
+    (a, b) => (a.narrativeTimestamp ?? 0) - (b.narrativeTimestamp ?? 0),
+  )
+
+  return (
+    <ol className="relative space-y-6 border-l border-violet-400/30 pl-6">
+      {sorted.map((nft) => (
+        <li key={nft.tokenId} className="relative">
+          <span className="absolute -left-[31px] top-1 h-2.5 w-2.5 rounded-full border border-violet-400/60 bg-violet-950" />
+          <span className="mb-1 block text-[9px] uppercase tracking-widest text-violet-500/70">
+            TOKEN_#{nft.tokenId} ·{" "}
+            {nft.narrativeTimestamp
+              ? `${new Date(nft.narrativeTimestamp)
+                  .toISOString()
+                  .replace("T", " ")
+                  .slice(0, 19)} UTC`
+              : "UNKNOWN_TIME"}
+          </span>
+          <p className="text-[12px] italic leading-relaxed text-violet-200/80">
+            {nft.narrative}
+          </p>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
 export default async function WorldGalleryPage({ params }: Props) {
+  preparePhaseStreaming()
   const { collection_id } = await params
   const collectionId = parseInt(collection_id, 10)
 
@@ -112,16 +150,34 @@ export default async function WorldGalleryPage({ params }: Props) {
   if (total > 0) {
     const ids = Array.from({ length: total }, (_, i) => i + 1)
 
-    // 1. Scan owners
-    const owned = await mapConcurrent(ids, 12, async (id) => {
-      try {
-        const owner = await fetchTokenOwnerAddress(contractId, id)
-        return owner ? id : null
-      } catch {
-        return null
-      }
-    })
-    const ownedIds = owned.filter((x): x is number => x !== null)
+    // 1. Scan owners (phase-210 collapses this to chunked batches with
+    // sidecar/index answers first; flag off keeps the original per-token scan).
+    let ownedIds: number[]
+    if (isOwnerReadBatchingEnabled()) {
+      const batcher = createOwnerReadBatcher({
+        loadOne: (id) => fetchTokenOwnerAddress(contractId, id),
+        loadOwnerBatch: (batch) =>
+          mapConcurrent([...batch], 12, async (id) => {
+            try {
+              return await fetchTokenOwnerAddress(contractId, id)
+            } catch {
+              return null
+            }
+          }),
+      })
+      const owners = await batcher.loadMany(ids)
+      ownedIds = owners.flatMap((owner, i) => (typeof owner === "string" && owner ? [ids[i]] : []))
+    } else {
+      const owned = await mapConcurrent(ids, 12, async (id) => {
+        try {
+          const owner = await fetchTokenOwnerAddress(contractId, id)
+          return owner ? id : null
+        } catch {
+          return null
+        }
+      })
+      ownedIds = owned.filter((x): x is number => x !== null)
+    }
 
     // 2. Build metadata + filter by collectionId + fetch narratives (single pass)
     const results = await mapConcurrent(ownedIds, 8, async (id) => {
@@ -212,11 +268,14 @@ export default async function WorldGalleryPage({ params }: Props) {
                   >
                     <div className="relative border-b border-violet-500/20">
                       {nft.image ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={nft.image}
+                        <IpfsDisplayImg
+                          uri={nft.image}
                           alt={nft.name}
+                          loading="lazy"
                           className="aspect-square w-full object-cover opacity-80 transition-opacity group-hover:opacity-95"
+                          width={640}
+                          height={640}
+                          sizes="(max-width: 768px) 50vw, 25vw"
                         />
                       ) : (
                         <div className="flex aspect-square w-full items-center justify-center bg-violet-950/20">
@@ -258,39 +317,18 @@ export default async function WorldGalleryPage({ params }: Props) {
           {/* ── Section 3: Narrator feed ── */}
           <div className="px-6 py-6 md:px-8">
             <h2 className="mb-5 text-[11px] font-bold uppercase tracking-[0.28em] text-violet-400">
-              ◈ [ NARRATOR_FEED ]
+              ◈ [ NARRATIVE_TIMELINE ]
             </h2>
             {nfts.filter((n) => n.narrative !== null).length === 0 ? (
               <p className="py-10 text-center text-[10px] uppercase tracking-widest text-violet-500/50">
                 [ AWAITING_FIRST_MINT ]
               </p>
             ) : (
-              <ol className="flex flex-col divide-y divide-violet-400/10">
-                {nfts
-                  .filter((n): n is WorldNFT & { narrative: string } => n.narrative !== null)
-                  .sort((a, b) => (b.narrativeTimestamp ?? 0) - (a.narrativeTimestamp ?? 0))
-                  .map((nft) => (
-                    <li key={nft.tokenId} className="flex flex-col gap-2 py-4 first:pt-0 last:pb-0">
-                      <div className="flex flex-wrap items-center gap-3">
-                        {nft.narrativeTimestamp && (
-                          <span className="text-[9px] uppercase tracking-widest text-violet-500/60">
-                            {new Date(nft.narrativeTimestamp)
-                              .toISOString()
-                              .replace("T", " ")
-                              .slice(0, 19)}{" "}
-                            UTC
-                          </span>
-                        )}
-                        <span className="border border-violet-500/30 bg-violet-950/40 px-1.5 py-0.5 text-[8px] uppercase tracking-widest text-violet-400">
-                          TOKEN_#{nft.tokenId}
-                        </span>
-                      </div>
-                      <p className="text-[12px] italic leading-relaxed text-violet-200/80">
-                        {nft.narrative}
-                      </p>
-                    </li>
-                  ))}
-              </ol>
+              <StoryTimelineVisualizer
+                narratives={nfts.filter(
+                  (n): n is WorldNFT & { narrative: string } => n.narrative !== null,
+                )}
+              />
             )}
           </div>
 

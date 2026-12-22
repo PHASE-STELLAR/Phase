@@ -5,23 +5,22 @@ import type { SignalLoreSnapshot, SignalLoreUpdate } from "@/lib/signal-crdt"
 import { recordSignalCrdtDivergence } from "@/lib/signal-version-metrics"
 
 /**
- * `useSignalCRDT` — client half of collaborative lore drafting for a signal
- * (phase-141).
+ * Issue #207 (phase-141): `useSignalCRDT` — the client half of collaborative
+ * lore drafting for a signal.
  *
- * Each tab holds a real `Y.Doc` replica. A keystroke becomes a minimal
- * `Y.Text` insert/delete, is pushed on a debounce, and the server's reply (a
- * diff against this replica's own state vector) is folded back in.
- *
- * Transport:
- * - Default: HTTP state-vector sync at `/api/signals/[id]/crdt` (Vercel
- *   serverless friendly) with a short poll for peers.
- * - Prototype: if `NEXT_PUBLIC_SIGNAL_CRDT_WS_URL` is set, updates and sync
- *   travel over the WebSocket server in `lib/signal-crdt-ws-server.ts`.
+ * Each tab holds a real `Y.Doc` replica. A keystroke becomes a minimal `Y.Text`
+ * insert/delete, is pushed to the server on a debounce, and the server's reply
+ * (a diff against this replica's own state vector, not the whole document) is
+ * folded back in. Peers are picked up by a short poll, standing in for the
+ * `y-websocket` provider the issue originally proposed: a serverless function
+ * cannot hold a socket open. The measurements behind that trade-off are in
+ * `docs/spikes/207-signal-crdt-benchmark.md`.
  *
  * The Yjs-dependent module is loaded with `await import()` *after* the flag
- * check, so a project with phase-141 off never downloads Yjs.
+ * check, so a project with phase-141 off never downloads Yjs at all.
  */
 
+const FLAG_ENV = "NEXT_PUBLIC_FEATURE_PHASE_141"
 const PUSH_DEBOUNCE_MS = 400
 const POLL_INTERVAL_MS = 3_000
 
@@ -64,21 +63,13 @@ type DraftResponse = {
   current_version?: number
 }
 
-type ServerMessage = DraftResponse & {
-  type?: "sync" | "update" | "error"
-  code?: string
-  concurrent?: boolean
-}
-
 function isFlagOn(): boolean {
-  const v = process.env.NEXT_PUBLIC_FEATURE_PHASE_141?.trim().toLowerCase()
+  const v = (
+    typeof process !== "undefined" ? (process.env as Record<string, string | undefined>)[FLAG_ENV] : undefined
+  )
+    ?.trim()
+    .toLowerCase()
   return v === "1" || v === "true" || v === "yes" || v === "on"
-}
-
-function wsUrlFor(signalId: string): string | null {
-  const base = process.env.NEXT_PUBLIC_SIGNAL_CRDT_WS_URL?.trim()
-  if (!base) return null
-  return `${base.replace(/\/+$/, "")}/signals/${encodeURIComponent(signalId)}`
 }
 
 export function useSignalCRDT(
@@ -94,6 +85,8 @@ export function useSignalCRDT(
   const [pending, setPending] = useState(0)
   const [error, setError] = useState<string | null>(null)
 
+  // The Yjs module is resolved once per mount; every helper below is reached
+  // through it, so nothing in this file needs a static yjs import.
   const crdtRef = useRef<typeof import("@/lib/signal-crdt") | null>(null)
   const docRef = useRef<import("yjs").Doc | null>(null)
   const stateVectorRef = useRef<string | null>(null)
@@ -101,12 +94,7 @@ export function useSignalCRDT(
   const queueRef = useRef<Array<{ update: SignalLoreUpdate }>>([])
   const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const wsRef = useRef<WebSocket | null>(null)
   const bootRef = useRef<string | null>(null)
-
-  useEffect(() => {
-    versionRef.current = initialVersion
-  }, [initialVersion])
 
   const applyDraft = useCallback((data: DraftResponse) => {
     const crdt = crdtRef.current
@@ -118,10 +106,10 @@ export function useSignalCRDT(
     if (typeof data.version === "number") versionRef.current = data.version
 
     const rendered = crdt.readSignalLore(doc)
-    if (
-      data.snapshot &&
-      (rendered.title !== data.snapshot.title || rendered.body !== data.snapshot.body)
-    ) {
+    // The reply is a diff against our own state vector, so applying it must land
+    // us exactly on the server's rendered draft. Anything else means an
+    // operation was dropped in the round trip, which is worth recording.
+    if (data.snapshot && (rendered.title !== data.snapshot.title || rendered.body !== data.snapshot.body)) {
       recordSignalCrdtDivergence()
     }
     setSnapshot(rendered)
@@ -156,16 +144,7 @@ export function useSignalCRDT(
     queueRef.current = []
     setPending(0)
 
-    const socket = wsRef.current
-    if (socket && socket.readyState === 1) {
-      for (const item of queued) {
-        socket.send(JSON.stringify({ type: "update", update: item.update, wallet }))
-      }
-      return
-    }
-
-    for (let i = 0; i < queued.length; i++) {
-      const item = queued[i]!
+    for (const item of queued) {
       try {
         const res = await fetch(`/api/signals/${signalId}/crdt`, {
           method: "POST",
@@ -178,10 +157,9 @@ export function useSignalCRDT(
         })
         const data = (await res.json().catch(() => ({}))) as DraftResponse
         if (!res.ok) {
-          // Requeue this item and everything not yet sent: Yjs updates are
-          // idempotent, so resending is safe, whereas discarding would lose the
-          // keystroke (and dropping the tail would lose later keystrokes too).
-          queueRef.current = [...queued.slice(i), ...queueRef.current]
+          // Requeue rather than drop: Yjs updates are idempotent, so resending
+          // is safe, whereas discarding would lose the keystroke.
+          queueRef.current.unshift(item)
           setPending(queueRef.current.length)
           setStatus("offline")
           setError(data.error ?? "Push failed")
@@ -191,7 +169,7 @@ export function useSignalCRDT(
         setStatus("synced")
         setError(null)
       } catch {
-        queueRef.current = [...queued.slice(i), ...queueRef.current]
+        queueRef.current.unshift(item)
         setPending(queueRef.current.length)
         setStatus("offline")
         return
@@ -211,48 +189,8 @@ export function useSignalCRDT(
       docRef.current = crdt.createSignalLoreDoc()
       await sync(true)
       if (cancelled) return
-
-      const wsUrl = wsUrlFor(signalId)
-      if (wsUrl && typeof window !== "undefined") {
-        try {
-          const socket = new WebSocket(wsUrl)
-          wsRef.current = socket
-          socket.onopen = () => {
-            if (cancelled) return
-            socket.send(
-              JSON.stringify({ type: "sync_request", stateVector: stateVectorRef.current }),
-            )
-          }
-          socket.onmessage = (event) => {
-            if (cancelled) return
-            try {
-              const message = JSON.parse(String(event.data)) as ServerMessage
-              if (message.type === "error") {
-                setError(message.error ?? "Sync error")
-                return
-              }
-              applyDraft(message)
-              setStatus("synced")
-              setError(null)
-            } catch {
-              /* ignore malformed frame */
-            }
-          }
-          socket.onerror = () => {
-            if (!cancelled) setStatus("offline")
-          }
-          socket.onclose = () => {
-            if (wsRef.current === socket) wsRef.current = null
-          }
-        } catch {
-          /* WebSocket unavailable; HTTP fallback remains active */
-        }
-      }
-
       pollTimerRef.current = setInterval(() => {
-        if (typeof document !== "undefined" && document.visibilityState !== "visible") return
-        if (wsRef.current && wsRef.current.readyState === 1) return
-        void sync(false)
+        if (typeof document !== "undefined" && document.visibilityState === "visible") void sync(false)
       }, POLL_INTERVAL_MS)
     })()
 
@@ -260,20 +198,12 @@ export function useSignalCRDT(
       cancelled = true
       if (pushTimerRef.current) clearTimeout(pushTimerRef.current)
       if (pollTimerRef.current) clearInterval(pollTimerRef.current)
-      if (wsRef.current) {
-        try {
-          wsRef.current.close()
-        } catch {
-          /* ignore */
-        }
-        wsRef.current = null
-      }
       docRef.current?.destroy()
       docRef.current = null
       crdtRef.current = null
       bootRef.current = null
     }
-  }, [enabled, signalId, sync, applyDraft])
+  }, [enabled, signalId, sync])
 
   const edit = useCallback(
     (field: "title" | "body", next: string) => {
@@ -296,12 +226,15 @@ export function useSignalCRDT(
     const doc = docRef.current
     if (!crdt || !doc) return { ok: false, status: 0, error: "Draft not ready" }
     if (!wallet) return { ok: false, status: 401, error: "Connect a wallet to commit" }
+    // Never commit a revision the server has not seen all of.
     if (queueRef.current.length > 0) await flush()
     const rendered = crdt.readSignalLore(doc)
     try {
       const res = await fetch(`/api/signals/${signalId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", "If-Match": String(versionRef.current) },
+        // `from_draft` tells the server this PUT is committing a merged CRDT
+        // draft, so it counts the commit and clears the scratch state.
         body: JSON.stringify({
           wallet,
           title: rendered.title,
@@ -313,12 +246,9 @@ export function useSignalCRDT(
         signal?: { version: number }
         error?: string
         current_version?: number
-        draft?: { update?: string; stateVector?: string } | null
       }
       if (res.status === 409) {
-        if (typeof data.current_version === "number") {
-          versionRef.current = data.current_version
-        }
+        if (typeof data.current_version === "number") versionRef.current = data.current_version
         return {
           ok: false,
           status: 409,
@@ -326,20 +256,18 @@ export function useSignalCRDT(
           currentVersion: data.current_version,
         }
       }
-      if (!res.ok || !data.signal) {
-        return { ok: false, status: res.status, error: data.error ?? "Commit failed" }
-      }
+      if (!res.ok || !data.signal) return { ok: false, status: res.status, error: data.error ?? "Commit failed" }
       versionRef.current = data.signal.version
-      if (data.draft?.update) {
-        applyDraft({ update: data.draft.update, stateVector: data.draft.stateVector })
-      }
       return { ok: true, version: data.signal.version }
     } catch {
       return { ok: false, status: 0, error: "Commit failed" }
     }
-  }, [signalId, wallet, flush, applyDraft])
+  }, [signalId, wallet, flush])
 
   const noop = useCallback(() => {}, [])
+  // The server rejects an update without a wallet, so gate the setters on
+  // canEdit rather than on the flag — otherwise a reader could type into the
+  // draft and watch every keystroke fail with a 400.
   const canEdit = enabled && Boolean(wallet)
 
   return {

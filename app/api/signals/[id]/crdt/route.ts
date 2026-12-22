@@ -14,16 +14,20 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 /**
- * Yjs sync surface for a signal's collaborative lore draft (phase-141).
+ * Issue #207 (phase-141): the Yjs sync surface for a signal's collaborative
+ * lore draft.
  *
- * The same two-step sync protocol `y-websocket` speaks — client sends its state
- * vector, server replies with the operations it is missing; client sends an
- * update, server folds it in and replies with its state vector — carried over
- * HTTP. A WebSocket prototype lives in `lib/signal-crdt-ws-server.ts`; HTTP is
- * the serverless-safe default.
+ * This is the same two-step sync protocol `y-websocket` speaks — client sends
+ * its state vector, server replies with the operations it is missing; client
+ * sends an update, server folds it in and replies with its own state vector —
+ * carried over plain HTTP instead of a WebSocket. The transport differs because
+ * this app deploys to Vercel serverless, where a request has a bounded lifetime
+ * and no upgrade handshake is possible; the merge semantics, which are what
+ * actually prevent lost writes, are Yjs' either way. The measurements behind
+ * that trade-off are in `docs/spikes/207-signal-crdt-benchmark.md`.
  *
- * GET  `?state_vector=<base64>` -> the operations the caller is missing.
- * POST `{ update, wallet, state_vector? }` -> fold an update, return merged draft.
+ * `GET`  `?state_vector=<base64>` → the operations the caller is missing.
+ * `POST` `{ update, wallet }`    → fold an update, return the merged draft.
  */
 const CRDT_ERROR_STATUS: Record<SignalCrdtError["code"], number> = {
   FLAG_DISABLED: 404,
@@ -60,11 +64,7 @@ export async function GET(
       { ...draft, version: signal.version },
       {
         event: "signals.crdt.synced",
-        metadata: {
-          signal_id: id,
-          update_count: draft.updateCount,
-          contributors: draft.contributors.length,
-        },
+        metadata: { signal_id: id, update_count: draft.updateCount, contributors: draft.contributors.length },
       },
     )
   } catch (error) {
@@ -155,10 +155,7 @@ function crdtFailure(
       { error: error.message, code: error.code },
       {
         status: CRDT_ERROR_STATUS[error.code],
-        event:
-          error.code === "NOT_FOUND"
-            ? "signals.crdt.signal_missing"
-            : "signals.crdt.rejected",
+        event: error.code === "NOT_FOUND" ? "signals.crdt.signal_missing" : "signals.crdt.rejected",
         metadata: { signal_id: signalId, reason: error.code },
       },
     )

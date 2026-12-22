@@ -9,12 +9,31 @@ import {
   VersionConflictError,
   editSignal,
   SignalEditError,
+  withModerationView,
 } from "@/lib/signal-store"
 import { createNotification } from "@/lib/notification-store"
 import { checkAndUnlock } from "@/lib/achievement-store"
 import { createApiRequestContext } from "@/lib/api-observability"
 import { recordSignalCrdtCommit } from "@/lib/signal-version-metrics"
 import { isSignalCrdtEnabled, readSignalLoreDraft } from "@/lib/signal-crdt-store"
+import { isModerationTriageEnabled, screenInBackground } from "@/lib/moderation-triage"
+
+/**
+ * phase-146: every committed revision is screened, including a promoted CRDT
+ * draft. Drafts themselves are scratch state that never reaches a listing, so
+ * the screen sits here at the commit, not in the merge path.
+ */
+function screenRevision(signal: { id: string; author_wallet: string; title: string; body: string; nft_image?: string }) {
+  if (!isModerationTriageEnabled()) return
+  screenInBackground({
+    targetKind: "signal",
+    targetId: signal.id,
+    authorWallet: signal.author_wallet,
+    title: signal.title,
+    body: signal.body,
+    hasMedia: Boolean(signal.nft_image),
+  })
+}
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -34,7 +53,7 @@ export async function GET(
   }
   const replies = await getReplies(id)
   return api.json(
-    { signal, replies, current_version: signal.version },
+    { signal: withModerationView(signal), replies },
     { status: 200, event: "signals.get.ok", headers: { ETag: signalETag(signal.version) } },
   )
 }
@@ -119,12 +138,7 @@ export async function POST(
       // lib/signal-store.ts owns signal_version_conflicts; recording it here as
       // well would count every rejected CAS twice.
       return api.json(
-        {
-          error: "Version conflict",
-          code: "VERSION_CONFLICT",
-          current_version: error.currentVersion,
-          currentVersion: error.currentVersion,
-        },
+        { error: "Version conflict", current_version: error.currentVersion },
         {
           status: 409,
           event: "signals.version_conflict",
@@ -154,16 +168,18 @@ const EDIT_ERROR_STATUS: Record<SignalEditError["code"], number> = {
   CONFLICT: 409,
 }
 
+/**
+ * Reads a mandatory `If-Match` version off a mutation.
+ *
+ * `PATCH` and `PUT` both guard on it, and they must agree exactly: a quoted
+ * ETag (`"5"`, which is what `GET` publishes) and a bare `5` are the same
+ * version, and `*` — which HTTP defines as "any current representation" — must
+ * be refused rather than quietly disabling the guard.
+ */
 type IfMatchResult =
   | { ok: true; version: number }
   | { ok: false; status: 428 | 400; error: string; code: "IF_MATCH_REQUIRED" | "INVALID_IF_MATCH" }
 
-/**
- * Reads a mandatory `If-Match` version off a mutation.
- *
- * A quoted ETag (`"5"`, what GET publishes) and a bare `5` are the same
- * version; `*` is refused rather than quietly disabling the guard.
- */
 function requireIfMatch(request: NextRequest): IfMatchResult {
   const raw = request.headers.get("if-match")
   if (raw === null || raw.trim() === "") {
@@ -186,6 +202,13 @@ function requireIfMatch(request: NextRequest): IfMatchResult {
   return { ok: true, version }
 }
 
+/**
+ * Maps a store rejection onto an HTTP response.
+ *
+ * A 409 carries `current_version` and a matching `ETag` so a client can rebasing
+ * immediately instead of guessing; the store is what increments
+ * `signal_version_conflicts`, and re-recording here would double-count it.
+ */
 async function editFailureResponse(
   error: SignalEditError,
   api: ReturnType<typeof createApiRequestContext>,
@@ -204,12 +227,12 @@ async function editFailureResponse(
   }
 
   const current = await getSignal(signalId)
-  const currentVersion = error.currentVersion ?? current?.version ?? null
+  const currentVersion = current?.version ?? null
   return api.json(
     {
       error: error.message,
       code: error.code,
-      ...(currentVersion === null ? {} : { current_version: currentVersion, currentVersion }),
+      ...(currentVersion === null ? {} : { current_version: currentVersion }),
     },
     {
       status,
@@ -220,7 +243,7 @@ async function editFailureResponse(
   )
 }
 
-// PATCH: partial edit of a signal's title/body, guarded by If-Match.
+// phase-82: edit a signal's title/body, snapshotting the pre-edit state into version history.
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
@@ -246,10 +269,7 @@ export async function PATCH(
       { error: ifMatch.error, code: ifMatch.code },
       {
         status: ifMatch.status,
-        event:
-          ifMatch.code === "IF_MATCH_REQUIRED"
-            ? "signals.edit.if_match_required"
-            : "signals.edit.validation_failed",
+        event: ifMatch.code === "IF_MATCH_REQUIRED" ? "signals.edit.if_match_required" : "signals.edit.validation_failed",
         metadata: ifMatch.code === "INVALID_IF_MATCH" ? { reason: "if_match" } : {},
       },
     )
@@ -265,6 +285,7 @@ export async function PATCH(
       },
       ifMatch.version,
     )
+    screenRevision(signal)
     return api.json(
       { signal, version },
       {
@@ -288,14 +309,19 @@ type PutBody = {
 }
 
 /**
- * Full replacement of a signal's lore, guarded by a mandatory `If-Match`, and
- * the commit path for the Yjs collaborative draft.
+ * Issue #207: full replacement of a signal's lore, guarded by a mandatory
+ * `If-Match`, and the commit path for a CRDT-collaborative draft.
  *
- * PUT requires both title and body so the payload is always a complete,
- * self-consistent revision. It lands in `editSignal`, so the pre-edit text is
- * snapshotted into `signal_versions` and the commit stays revertible. The CRDT
- * layer never writes `signals` itself; it only proposes a revision committed
- * here under the author's `If-Match`.
+ * `PUT` is the sibling of `PATCH`: where `PATCH` merges the fields it is given
+ * into the current row, `PUT` requires both `title` and `body` so the payload
+ * is always a complete, self-consistent revision. That distinction is what
+ * makes it safe to commit a merged draft through it — there is no partially
+ * applied state to reconcile.
+ *
+ * Both paths still land in `editSignal`, so the pre-edit text is snapshotted
+ * into `signal_versions` and the commit stays revertible. The CRDT layer never
+ * writes `signals` itself; it only ever proposes a revision to be committed
+ * here, under the author's `If-Match`.
  */
 export async function PUT(
   request: NextRequest,
@@ -329,15 +355,15 @@ export async function PUT(
       { error: ifMatch.error, code: ifMatch.code },
       {
         status: ifMatch.status,
-        event:
-          ifMatch.code === "IF_MATCH_REQUIRED"
-            ? "signals.put.if_match_required"
-            : "signals.put.validation_failed",
+        event: ifMatch.code === "IF_MATCH_REQUIRED" ? "signals.put.if_match_required" : "signals.put.validation_failed",
         metadata: ifMatch.code === "INVALID_IF_MATCH" ? { reason: "if_match" } : {},
       },
     )
   }
 
+  // The client opts in with `from_draft: true`; the flag alone cannot be the
+  // signal, or every plain If-Match replacement would be miscounted as a CRDT
+  // commit. Clearing the draft is also only correct for a real draft commit.
   const fromDraft = body.from_draft === true && isSignalCrdtEnabled()
   try {
     const { signal, version } = await editSignal(
@@ -346,13 +372,17 @@ export async function PUT(
       { title: body.title, body: body.body },
       ifMatch.version,
     )
+    screenRevision(signal)
     if (fromDraft) recordSignalCrdtCommit("committed")
     return api.json(
       {
         signal,
         version,
+        // The draft is scratch state, so a successful commit clears it: the next
+        // collaborator starts from the lore that was just made authoritative
+        // instead of from a superseded copy of it.
         ...(fromDraft
-          ? { draft: await reseedDraft(id, { title: signal.title, body: signal.body }, api) }
+          ? { draft: await reseedDraft(id, api) }
           : {}),
       },
       {
@@ -364,9 +394,7 @@ export async function PUT(
     )
   } catch (error) {
     if (error instanceof SignalEditError) {
-      if (fromDraft) {
-        recordSignalCrdtCommit(error.code === "CONFLICT" ? "conflicted" : "rejected")
-      }
+      if (fromDraft) recordSignalCrdtCommit(error.code === "CONFLICT" ? "conflicted" : "rejected")
       return editFailureResponse(error, api, id)
     }
     return api.errorJson(error, 500, "signals.put.failed")
@@ -374,20 +402,21 @@ export async function PUT(
 }
 
 /**
- * Repoints the draft at the lore that was just committed, so the collaborative
- * surface does not keep re-proposing superseded text. The update is applied to
- * the live Y.Doc in place, which lets existing replicas converge on the new
- * text instead of duplicating or discarding it.
- * Best-effort: a failure here must not turn a committed signal into a 500.
+ * Re-seeds the draft from the lore that was just committed, so the collaborative
+ * surface does not keep re-proposing text the signal no longer has.
+ *
+ * Best-effort by design: the edit is already durable at this point, so a failure
+ * here must not turn a committed signal into a 500. It is logged and the
+ * response omits `draft`; the stale draft is inert scratch state and gets reset
+ * on the next commit.
  */
 async function reseedDraft(
   signalId: string,
-  committed: { title: string; body: string },
   api: ReturnType<typeof createApiRequestContext>,
 ) {
   try {
-    const { syncSignalLoreDraftToCommitted } = await import("@/lib/signal-crdt-store")
-    await syncSignalLoreDraftToCommitted(signalId, committed)
+    const { resetSignalLoreDraft } = await import("@/lib/signal-crdt-store")
+    await resetSignalLoreDraft(signalId)
     const draft = await readSignalLoreDraft(signalId)
     return { stateVector: draft.stateVector, update: draft.update }
   } catch (error) {

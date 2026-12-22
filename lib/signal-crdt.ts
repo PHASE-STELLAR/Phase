@@ -1,9 +1,24 @@
 /**
- * Yjs-based CRDT collaborative lore drafting for signals.
+ * Issue #207 (phase-141): CRDT-collaborative lore drafting for signals.
  *
- * This module is the client-safe half of the collaborative layer: it only
- * imports `yjs`, so browser hooks and server routes share one definition of
- * the document. Persistence lives in `lib/signal-crdt-store.ts`.
+ * This module is the *client-safe* half of the collaborative layer: it only
+ * imports `yjs`, never `node:sqlite`, so the browser bundle and the server
+ * routes can share one definition of the document. Persistence lives in
+ * `lib/signal-crdt-store.ts`.
+ *
+ * ## Why a CRDT at all, and why it is not the signal row
+ *
+ * A signal's committed lore is a versioned, audited record. Every accepted edit
+ * snapshots the previous title/body into `signal_versions` so it stays
+ * revertible, which is exactly what a last-writer-wins JSON store cannot
+ * provide. Folding concurrent edits straight into `signals.title` /
+ * `signals.body` would give up that audit trail.
+ *
+ * So the CRDT owns a *draft*: a Yjs document that any number of co-authors
+ * converge on, and which is only promoted to a committed revision through the
+ * existing compare-and-swap path (`PUT /api/signals/[id]`, `If-Match`
+ * required). Merging is therefore never destructive — the merge target is
+ * draft state, and history stays append-only.
  *
  * ## Document shape
  *
@@ -12,16 +27,20 @@
  *          ├─ "title" (Y.Text)
  *          └─ "body"  (Y.Text)
  *
- * Both fields are `Y.Text` rather than plain strings: a `Y.Map` set is
- * last-writer-wins per key, while `Y.Text` operations are commutative, so
- * concurrent appends/interleaved edits converge instead of clobbering.
+ * Both fields are `Y.Text` rather than plain strings on purpose. A `Y.Map` set
+ * is last-writer-wins per key: two co-authors saving a whole title each would
+ * still lose one of them. `Y.Text` splits edits into character-level insert and
+ * delete operations, which are commutative, so concurrent edits interleave
+ * instead of overwriting.
  *
- * ## Draft vs committed lore
+ * ## Transport
  *
- * The CRDT owns a *draft* only. A merged draft is promoted to a committed
- * revision through `PUT /api/signals/[id]`, which still requires `If-Match`
- * and snapshots the previous title/body into `signal_versions`. The CRDT never
- * writes the `signals` row directly.
+ * The issue asked for `yjs` over WebSocket. This repo deploys to Vercel
+ * serverless (`vercel.json`), which cannot hold a long-lived WebSocket, so the
+ * same Yjs sync protocol is spoken over plain HTTP: `GET` returns a state
+ * vector plus the operations a caller is missing, `POST` submits an update and
+ * returns the merged result. See `docs/spikes/207-signal-crdt-benchmark.md` for
+ * the measurement behind that call.
  */
 import * as Y from "yjs"
 
@@ -69,6 +88,8 @@ export function readSignalLore(doc: Y.Doc): SignalLoreSnapshot {
  * Seeds a document's text for a field when it is still empty. Refuses to touch
  * a field that already has content, so seeding a replica that has already
  * received a peer's edits can never clobber them.
+ *
+ * @returns true when the seed was applied.
  */
 export function seedSignalLoreField(
   doc: Y.Doc,
@@ -92,10 +113,15 @@ export function seedSignalLore(doc: Y.Doc, snapshot: Partial<SignalLoreSnapshot>
  * Applies a textarea edit as the *minimal* change to the underlying `Y.Text`
  * rather than replacing the whole value.
  *
- * If two co-authors each replaced the whole body, the second delete could
- * cancel the first author's inserted characters. Diffing the common prefix and
- * suffix touches only the changed span, so two concurrent appends become two
- * independent inserts that both survive the merge.
+ * This is the reason the draft survives concurrent editing. If two co-authors
+ * each typed into their own stale copy of the body and both then called
+ * `ytext.delete(0, ytext.length); ytext.insert(0, next)`, the second delete
+ * would cancel the first author's inserted characters and the merge would be a
+ * coin flip. Instead this diffs the common prefix and suffix and touches only
+ * the span in between, so two appends become two independent inserts that both
+ * survive the merge.
+ *
+ * @returns true when the document changed.
  */
 export function editSignalLoreField(
   doc: Y.Doc,
@@ -110,6 +136,7 @@ export function editSignalLoreField(
   let prefix = 0
   while (prefix < maxPrefix && current[prefix] === next[prefix]) prefix++
 
+  // Cap the suffix so the two spans can never overlap.
   const maxSuffix = Math.min(current.length - prefix, next.length - prefix)
   let suffix = 0
   while (
@@ -129,8 +156,9 @@ export function editSignalLoreField(
 }
 
 // ── Encoding ───────────────────────────────────────────────────────────────
-// Base64 keeps payloads JSON-safe. Chunked String.fromCharCode avoids blowing
-// the argument limit on long documents.
+// Base64 so the payload stays JSON-safe and survives `Headers`/logging. Both
+// `btoa`/`atob` (browser and Node ≥16) are used directly; the chunked spread
+// keeps long documents from blowing the argument limit.
 
 const CHUNK = 0x8000
 
@@ -167,26 +195,6 @@ export function encodeSignalLoreStateVector(doc: Y.Doc): SignalLoreUpdate {
   return encodeSignalLoreBytes(Y.encodeStateVector(doc))
 }
 
-/** True when `bytes` is a well-formed Yjs update (applies cleanly to a fresh doc). */
-export function isSignalLoreUpdateValid(bytes: Uint8Array): boolean {
-  try {
-    Y.applyUpdate(new Y.Doc(), bytes)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** True when `value` decodes to a well-formed Yjs state vector. */
-export function isSignalLoreStateVectorValid(value: SignalLoreUpdate): boolean {
-  try {
-    Y.decodeStateVector(decodeSignalLoreBytes(value))
-    return true
-  } catch {
-    return false
-  }
-}
-
 export function applySignalLoreUpdateBytes(doc: Y.Doc, update: Uint8Array): void {
   Y.applyUpdate(doc, update)
 }
@@ -207,51 +215,67 @@ export function mergeSignalLoreUpdates(updates: SignalLoreUpdate[]): SignalLoreU
 /**
  * Applies a textarea edit and returns the Yjs update it produced, or `null` when
  * the document was unchanged.
+ *
+ * The update is captured by diffing the state vector from before the edit against
+ * the state after it, rather than by subscribing to `doc.on("update")`. That
+ * means callers never need a reference to the `yjs` namespace, so the editor can
+ * `await import()` this module and keep Yjs out of the initial page bundle when
+ * phase-141 is off.
  */
 export function captureSignalLoreEdit(
   doc: Y.Doc,
   field: SignalLoreField,
   next: string,
 ): SignalLoreUpdate | null {
-  const before = Y.encodeStateVector(doc)
-  if (!editSignalLoreField(doc, field, next)) return null
-  return encodeSignalLoreBytes(Y.encodeStateAsUpdate(doc, before))
+  const before = Y.encodeStateVector(doc);
+  if (!editSignalLoreField(doc, field, next)) return null;
+  return encodeSignalLoreBytes(Y.encodeStateAsUpdate(doc, before));
 }
 
 // ── Convergence ────────────────────────────────────────────────────────────
 
 /**
  * True when `doc` already holds every operation in `update` — i.e. applying
- * `update` to `doc` would teach it nothing. The update is applied to a clone
- * so bare deltas are checked relative to their base operations.
+ * `update` to `doc` would teach it nothing.
+ *
+ * The update is applied to a *clone of `doc`* rather than to an empty document,
+ * which matters: a Yjs update is only meaningful relative to the operations
+ * that precede it, and applying a delta to a document that lacks that base
+ * silently drops the insert instead of reporting the gap. Cloning keeps the
+ * check honest for both full-state updates and bare deltas.
  */
 export function signalLoreIsUpToDate(doc: Y.Doc, update: Uint8Array): boolean {
-  const probe = new Y.Doc()
-  Y.applyUpdate(probe, Y.encodeStateAsUpdate(doc))
-  const before = Y.decodeStateVector(Y.encodeStateVector(doc))
-  Y.applyUpdate(probe, update)
-  const after = Y.decodeStateVector(Y.encodeStateVector(probe))
+  const probe = new Y.Doc();
+  Y.applyUpdate(probe, Y.encodeStateAsUpdate(doc));
+  const before = Y.decodeStateVector(Y.encodeStateVector(doc));
+  Y.applyUpdate(probe, update);
+  const after = Y.decodeStateVector(Y.encodeStateVector(probe));
   for (const [client, clock] of after) {
-    if ((before.get(client) ?? 0) < clock) return false
+    if ((before.get(client) ?? 0) < clock) return false;
   }
-  return true
+  return true;
 }
 
 /**
  * Exchanges everything both ways and reports whether the two replicas ended up
- * with identical rendered lore. Applying the pair in opposite orders must
- * produce identical text for a correct CRDT.
+ * with identical rendered lore. Used by the concurrency tests as the definition
+ * of "no lost writes".
+ *
+ * The two sides apply the pair in *opposite* orders on purpose. Yjs merges are
+ * commutative, so a correct implementation converges either way; a
+ * last-writer-wins layer would order the two updates by arrival and produce
+ * different text on each side, which is exactly the bug the issue reports.
  */
 export function signalLoreConverges(left: Y.Doc, right: Y.Doc): boolean {
-  const forward = new Y.Doc()
-  Y.applyUpdate(forward, Y.encodeStateAsUpdate(left))
-  Y.applyUpdate(forward, Y.encodeStateAsUpdate(right))
+  const forward = new Y.Doc();
+  Y.applyUpdate(forward, Y.encodeStateAsUpdate(left));
+  Y.applyUpdate(forward, Y.encodeStateAsUpdate(right));
 
-  const reversed = new Y.Doc()
-  Y.applyUpdate(reversed, Y.encodeStateAsUpdate(right))
-  Y.applyUpdate(reversed, Y.encodeStateAsUpdate(left))
+  const reversed = new Y.Doc();
+  Y.applyUpdate(reversed, Y.encodeStateAsUpdate(right));
+  Y.applyUpdate(reversed, Y.encodeStateAsUpdate(left));
 
-  const a = readSignalLore(forward)
-  const b = readSignalLore(reversed)
-  return a.title === b.title && a.body === b.body
+  const a = readSignalLore(forward);
+  const b = readSignalLore(reversed);
+  return a.title === b.title && a.body === b.body;
 }

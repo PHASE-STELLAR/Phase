@@ -1,0 +1,4 @@
+# cargo-mutants: admin / creator authorization and verification state.
+# Run: cd contracts/explorer-metadata && cargo mutants
+examine_globs = ["src/lib.rs"]
+timeout_multiplier = 3.0
