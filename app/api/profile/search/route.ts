@@ -68,6 +68,16 @@ function checkSessionRateLimit(sessionId: string, now: number): { allowed: boole
   return { allowed: true, retryAfterMs: 0 }
 }
 
+export async function GET(request: NextRequest) {
+  const params = request.nextUrl.searchParams
+  const q = (params.get("q") ?? "").trim().toLowerCase()
+  const cursor = params.get("cursor")?.trim() || null
+  const requestedFilter = params.get("filter") ?? "all"
+  const filter = ["all", "collectors", "world_creators", "following"].includes(requestedFilter)
+    ? requestedFilter
+    : "all"
+  const viewer = params.get("viewer")?.trim() || null
+
   const now = Date.now()
   const sessionId = request.nextUrl.searchParams.get("sid")?.trim() || "anonymous"
 

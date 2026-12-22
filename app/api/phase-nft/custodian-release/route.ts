@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { Keypair, TransactionBuilder } from "@stellar/stellar-sdk"
 import { z } from "zod"
+import { incSecurityCounter } from "@/lib/security-counters"
 import { classicLiqIssuerForStellarToml } from "@/lib/classic-liq"
 import { isFeatureEnabled } from "@/lib/feature-flags"
 import {
@@ -17,6 +18,7 @@ import {
   buildTransferPhaseNftTransaction,
   fetchTokenCollectionIdForToken,
   fetchTokenOwnerAddress,
+  fetchTokenSoulbound,
   fetchUserPhaseArtifact,
   getGatewayHealthSnapshot,
   getTransactionResult,
@@ -145,6 +147,24 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       { ok: false, code: authCheck.code, error: authCheck.error },
       { status: 401 },
     )
+  }
+
+  if (isFeatureEnabled("phase-295")) {
+    try {
+      if (await fetchTokenSoulbound(id, PHASE_PROTOCOL_CONTRACT)) {
+        incSecurityCounter("nft_soulbound_release_blocked")
+        return NextResponse.json(
+          { ok: false, code: "TOKEN_SOULBOUND", error: "Soulbound tokens cannot be released by transfer." },
+          { status: 409 },
+        )
+      }
+    } catch {
+      incSecurityCounter("nft_policy_unavailable")
+      return NextResponse.json(
+        { ok: false, code: "TOKEN_POLICY_UNAVAILABLE", error: "Token policy could not be verified." },
+        { status: 503, headers: { "Retry-After": "2" } },
+      )
+    }
   }
 
   // Prevent re-releasing already released tokens

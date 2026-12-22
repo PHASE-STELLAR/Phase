@@ -1000,6 +1000,123 @@ export async function buildTransferPhaseNftTransaction(
   throw lastError instanceof Error ? lastError : new Error(String(lastError))
 }
 
+async function buildPhaseProtocolCall(
+  sourceAddress: string,
+  method: string,
+  args: xdr.ScVal[],
+  contractId: string = CONTRACT_ID,
+): Promise<string> {
+  const server = getRpc()
+  const account = await rpcGetUserSourceAccount(server, sourceAddress)
+  const tx = new TransactionBuilder(account, {
+    fee: BASE_FEE,
+    networkPassphrase: Networks.TESTNET,
+  })
+    .addOperation(new Contract(contractId).call(method, ...args))
+    .setTimeout(WALLET_SIGN_TX_TIMEBOUND_SEC)
+    .build()
+  return (await prepareTransactionWithRetry(server, tx)).toXDR()
+}
+
+export function buildSetSoulboundTransaction(
+  owner: string,
+  tokenId: number,
+  soulbound: boolean,
+  contractId: string = CONTRACT_ID,
+): Promise<string> {
+  return buildPhaseProtocolCall(owner, "set_soulbound", [
+    Address.fromString(owner).toScVal(),
+    nativeToScVal(tokenId, { type: "u64" }),
+    nativeToScVal(soulbound, { type: "bool" }),
+  ], contractId)
+}
+
+export function buildDelegateTokenTransaction(
+  approver: string,
+  delegate: string,
+  tokenId: number,
+  liveUntilLedger: number,
+  contractId: string = CONTRACT_ID,
+): Promise<string> {
+  return buildPhaseProtocolCall(approver, "delegate_token", [
+    Address.fromString(approver).toScVal(),
+    Address.fromString(delegate).toScVal(),
+    nativeToScVal(tokenId, { type: "u64" }),
+    nativeToScVal(liveUntilLedger, { type: "u32" }),
+  ], contractId)
+}
+
+export function buildRentTokenTransaction(
+  renter: string,
+  tokenId: number,
+  liveUntilLedger: number,
+  amountStroops: string,
+  contractId: string = CONTRACT_ID,
+): Promise<string> {
+  return buildPhaseProtocolCall(renter, "rent_token", [
+    Address.fromString(renter).toScVal(),
+    nativeToScVal(tokenId, { type: "u64" }),
+    nativeToScVal(liveUntilLedger, { type: "u32" }),
+    nativeToScVal(BigInt(amountStroops), { type: "i128" }),
+  ], contractId)
+}
+
+export function buildTransferFromTransaction(
+  spender: string,
+  owner: string,
+  recipient: string,
+  tokenId: number,
+  contractId: string = CONTRACT_ID,
+): Promise<string> {
+  return buildPhaseProtocolCall(spender, "transfer_from", [
+    Address.fromString(spender).toScVal(),
+    Address.fromString(owner).toScVal(),
+    Address.fromString(recipient).toScVal(),
+    nativeToScVal(tokenId, { type: "u64" }),
+  ], contractId)
+}
+
+export type TokenDelegationState = {
+  delegate: string
+  liveUntilLedger: number
+  isRental: boolean
+  rentalAmount: string
+}
+
+export async function fetchTokenSoulbound(tokenId: number, contractId: string = CONTRACT_ID): Promise<boolean> {
+  const native = await simulateContractCall(
+    contractId,
+    "is_soulbound",
+    [nativeToScVal(tokenId, { type: "u64" })],
+    READONLY_SIM_SOURCE_G,
+  )
+  return native === true
+}
+
+export async function fetchTokenDelegation(
+  tokenId: number,
+  contractId: string = CONTRACT_ID,
+): Promise<TokenDelegationState | null> {
+  const native = await simulateContractCall(
+    contractId,
+    "get_delegation",
+    [nativeToScVal(tokenId, { type: "u64" })],
+    READONLY_SIM_SOURCE_G,
+  )
+  if (!native || typeof native !== "object") return null
+  const value = native as Record<string, unknown>
+  const delegate = addressLikeToString(value.delegate)
+  if (!StrKey.isValidEd25519PublicKey(delegate)) return null
+  const until = value.live_until_ledger
+  const amount = value.rental_amount
+  return {
+    delegate,
+    liveUntilLedger: typeof until === "bigint" ? Number(until) : Number(until),
+    isRental: value.is_rental === true,
+    rentalAmount: typeof amount === "bigint" ? amount.toString() : String(amount ?? "0"),
+  }
+}
+
 /**
  * SEP-50 (borrador): `get_approved` → cuenta autorizada para `transfer_from` en este `token_id`, o `null` si no hay o expiró.
  * Requiere WASM con `get_approved`; no sustituye a `owner_of`.

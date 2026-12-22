@@ -72,6 +72,16 @@ const DISCRIMINANTS: Record<number, string> = {
   37: "BondAlreadyPosted",
   38: "NoOpenChallenge",
   39: "InvalidSchedule",
+  40: "TokenSoulbound",
+  41: "AlreadyDelegated",
+  42: "InvalidDelegation",
+  43: "RentalSelfDeal",
+  44: "InvalidRentalAmount",
+  45: "EditionSupplyExhausted",
+  46: "DropNotLive",
+  47: "InvalidSplitPayees",
+  48: "RaffleStateError",
+  49: "RaffleGateError",
 }
 
 /** Discriminants that are transient (retry-safe) rather than caller errors. */

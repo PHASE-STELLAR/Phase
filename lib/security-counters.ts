@@ -78,6 +78,17 @@ export const PRE_CREDIT_GATE_REASONS = [
   "provider_outage",
 ] as const
 
+export const REFERRAL_QUEST_REASONS = [
+  "invalid_code",
+  "sybil_rejected",
+  "version_conflict",
+  "self_referral",
+  "already_enrolled",
+  "code_already_used",
+  "referrer_cap_reached",
+  "enrolled",
+] as const
+
 /** Every reason code any counter may carry. */
 export const SECURITY_REASON_CODES = [
   ...PREVIEW_VERIFY_REASONS,
@@ -87,6 +98,7 @@ export const SECURITY_REASON_CODES = [
   ...CUSTODIAN_RELEASE_REASONS,
   ...SYBIL_DECISION_REASONS,
   ...PRE_CREDIT_GATE_REASONS,
+  ...REFERRAL_QUEST_REASONS,
 ] as const
 
 export type SecurityReasonCode = (typeof SECURITY_REASON_CODES)[number]
@@ -356,6 +368,8 @@ export const SECURITY_COUNTER_REGISTRY = {
   nft_verification_success: { surface: "market", reasons: NO_REASONS },
   nft_verification_not_found: { surface: "market", reasons: NO_REASONS },
   nft_verification_rpc_error: { surface: "market", reasons: NO_REASONS },
+  nft_soulbound_release_blocked: { surface: "custody", reasons: NO_REASONS },
+  nft_policy_unavailable: { surface: "market", reasons: NO_REASONS },
   custodian_release_total: { surface: "custody", reasons: CUSTODIAN_RELEASE_REASONS },
   custodian_release_success: { surface: "custody", reasons: NO_REASONS },
   custodian_release_forged: { surface: "custody", reasons: NO_REASONS },
@@ -378,6 +392,24 @@ export const SECURITY_COUNTER_REGISTRY = {
   sep41_balance_read: { surface: "liquidity", reasons: NO_REASONS },
   sep41_sac_misuse_blocked: { surface: "liquidity", reasons: NO_REASONS },
   sep41_tx_proof_recorded: { surface: "liquidity", reasons: NO_REASONS },
+  bounty_claim_rejected: { surface: "growth", reasons: NO_REASONS },
+  bounty_claim_stale_snapshot: { surface: "growth", reasons: NO_REASONS },
+  bounty_claim_duplicate: { surface: "growth", reasons: NO_REASONS },
+  bounty_claim_succeeded: { surface: "growth", reasons: NO_REASONS },
+  experiment_assignment_sticky_hit: { surface: "growth", reasons: NO_REASONS },
+  experiment_assignment_created: { surface: "growth", reasons: NO_REASONS },
+  experiment_challenge_locked: { surface: "growth", reasons: NO_REASONS },
+  experiment_challenge_verified: { surface: "growth", reasons: NO_REASONS },
+  push_subscriptions_pruned: { surface: "operations", reasons: NO_REASONS },
+  push_circuit_breaker_opened: { surface: "operations", reasons: NO_REASONS },
+  push_notifications_deduped: { surface: "operations", reasons: NO_REASONS },
+  push_notifications_dispatched: { surface: "operations", reasons: NO_REASONS },
+  push_notifications_failed: { surface: "operations", reasons: NO_REASONS },
+  watchlist_price_drop_alert: { surface: "market", reasons: NO_REASONS },
+  watchlist_mutation: { surface: "market", reasons: NO_REASONS },
+  webhook_alerts_dispatched: { surface: "operations", reasons: NO_REASONS },
+  webhook_alerts_circuit_broken: { surface: "operations", reasons: NO_REASONS },
+  webhook_alerts_deduped: { surface: "operations", reasons: NO_REASONS },
 } as const satisfies Record<string, CounterSpec>
 
 export type SecurityCounterName = keyof typeof SECURITY_COUNTER_REGISTRY

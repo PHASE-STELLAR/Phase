@@ -1,10 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { extractBaseAddress, StrKey } from "@stellar/stellar-sdk"
+import { isFeatureEnabled } from "@/lib/feature-flags"
 import {
+  fetchTokenDelegation,
   fetchNftCollectionName,
   fetchNftCollectionSymbol,
   fetchTokenMetadataMap,
   fetchTokenOwnerAddress,
+  fetchTokenSoulbound,
   fetchTokenUriString,
   phaseProtocolContractIdForServer,
 } from "@/lib/phase-protocol"
@@ -31,6 +34,7 @@ export async function GET(request: NextRequest) {
   }
 
   const checks: Record<string, { ok: boolean; detail?: string }> = {}
+  const tokenPolicyEnabled = isFeatureEnabled("phase-295")
 
   const name = await fetchNftCollectionName(contractId)
   checks.name = { ok: Boolean(name && name.length > 0), detail: name ?? undefined }
@@ -130,12 +134,29 @@ export async function GET(request: NextRequest) {
   }
   checks.token_metadata_json_align = { ok: metaAlignOk, detail: metaAlignDetail || undefined }
 
+  let tokenPolicyOk = true
+  if (tokenPolicyEnabled) {
+    try {
+      const [soulbound, delegation] = await Promise.all([
+        fetchTokenSoulbound(tokenId, contractId),
+        fetchTokenDelegation(tokenId, contractId),
+      ])
+      checks.soulbound_policy = { ok: true, detail: soulbound ? "soulbound_non_listable" : "transferable" }
+      checks.delegation_policy = { ok: true, detail: delegation ? "active_delegation" : "no_active_delegation" }
+    } catch {
+      tokenPolicyOk = false
+      checks.soulbound_policy = { ok: false, detail: "missing_method_or_rpc_unavailable" }
+      checks.delegation_policy = { ok: false, detail: "missing_method_or_rpc_unavailable" }
+    }
+  }
+
   const sep50Ready =
     checks.name.ok &&
     checks.symbol.ok &&
     checks.owner_of.ok &&
     checks.token_uri_https.ok &&
-    checks.metadata_json.ok
+    checks.metadata_json.ok &&
+    tokenPolicyOk
 
   return NextResponse.json(
     {

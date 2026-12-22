@@ -17,6 +17,7 @@ import { isConsent166Enabled, hasAcceptedCurrentLegal } from "@/lib/legal-consen
 import { isFeatureEnabled } from "@/lib/feature-flags"
 import { readBoundedBody, BoundedBodyError } from "@/lib/bounded-body"
 import { pickCopy } from "@/lib/phase-copy"
+import { fetchTokenOwnerAddress, fetchTokenSoulbound, phaseProtocolContractIdForServer } from "@/lib/phase-protocol"
 
 export const dynamic = "force-dynamic"
 
@@ -30,6 +31,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "wallet param required" }, { status: 400 })
   }
   const profile = await getProfile(wallet)
+  let avatarPolicy: { soulbound: boolean; listable: boolean } | null | undefined
+  if (isFeatureEnabled("phase-295") && profile?.avatar_token_id) {
+    try {
+      const contractId = phaseProtocolContractIdForServer()
+      const owner = await fetchTokenOwnerAddress(contractId, profile.avatar_token_id)
+      avatarPolicy = owner?.toUpperCase() === wallet.toUpperCase()
+        ? { soulbound: await fetchTokenSoulbound(profile.avatar_token_id, contractId), listable: false }
+        : null
+      if (avatarPolicy) avatarPolicy.listable = !avatarPolicy.soulbound
+    } catch {
+      return NextResponse.json({ error: "avatar_policy_unavailable", code: "TOKEN_POLICY_UNAVAILABLE" }, { status: 503, headers: { "Retry-After": "2" } })
+    }
+  }
   const consent = isConsent166Enabled() ? await hasAcceptedCurrentLegal(wallet) : undefined
   const normalizedProfile = profile && isFeatureEnabled("phase-262")
     ? { ...profile, completeness: profile.completeness ?? computeProfileCompleteness(profile) }
@@ -37,6 +51,7 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     wallet,
     profile: normalizedProfile ?? null,
+    ...(isFeatureEnabled("phase-295") ? { avatarPolicy: avatarPolicy ?? null } : {}),
     ...(isFeatureEnabled("phase-262") ? { completeness: computeProfileCompleteness(profile ?? {}) } : {}),
     ...(consent ? { consent } : {}),
   })
@@ -176,6 +191,17 @@ export async function POST(request: NextRequest) {
       : body.avatar_token_id === null
         ? undefined
         : undefined
+  if (isFeatureEnabled("phase-295") && avatar_token_id !== undefined) {
+    let owner: string | null
+    try {
+      owner = await fetchTokenOwnerAddress(phaseProtocolContractIdForServer(), avatar_token_id)
+    } catch {
+      return NextResponse.json({ error: "avatar_policy_unavailable", code: "TOKEN_POLICY_UNAVAILABLE" }, { status: 503, headers: { "Retry-After": "2" } })
+    }
+    if (owner?.toUpperCase() !== wallet.toUpperCase()) {
+      return NextResponse.json({ error: "avatar_token_not_owned", code: "AVATAR_TOKEN_NOT_OWNED" }, { status: 403 })
+    }
+  }
   const avatar_image_url =
     typeof body.avatar_image_url === "string" && body.avatar_image_url.trim()
       ? body.avatar_image_url.trim()

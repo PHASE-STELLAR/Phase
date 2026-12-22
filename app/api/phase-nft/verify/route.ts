@@ -1,9 +1,15 @@
 import { createHash } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { fetchTokenOwnerAddress, phaseProtocolContractIdForServer } from "@/lib/phase-protocol"
+import {
+  fetchTokenDelegation,
+  fetchTokenOwnerAddress,
+  fetchTokenSoulbound,
+  phaseProtocolContractIdForServer,
+} from "@/lib/phase-protocol"
 import { auditPushNotificationWiring, isPhase92Enabled, auditWashTradingWiring, isPhase77Enabled } from "@/lib/stellar"
 import { incSecurityCounter } from "@/lib/security-counters"
+import { isFeatureEnabled } from "@/lib/feature-flags"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -111,6 +117,33 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   const viewerIsOwner = wallet.length > 0 && owner.toUpperCase() === wallet.toUpperCase()
+  const tokenFeatureEnabled = isFeatureEnabled("phase-295")
+  let tokenPolicy: {
+    soulbound: boolean
+    listable: boolean
+    delegation: Awaited<ReturnType<typeof fetchTokenDelegation>>
+    effectiveHolder: string
+  } | undefined
+  if (tokenFeatureEnabled) {
+    try {
+      const [soulbound, delegation] = await Promise.all([
+        fetchTokenSoulbound(tid, PHASE_PROTOCOL_CONTRACT),
+        fetchTokenDelegation(tid, PHASE_PROTOCOL_CONTRACT),
+      ])
+      tokenPolicy = {
+        soulbound,
+        listable: !soulbound,
+        delegation,
+        effectiveHolder: delegation?.delegate ?? owner,
+      }
+    } catch {
+      incSecurityCounter("nft_policy_unavailable")
+      return NextResponse.json(
+        { ok: false, code: "TOKEN_POLICY_UNAVAILABLE", error: "Token policy could not be verified." },
+        { status: 503, headers: { "Retry-After": "2", "Cache-Control": "private, no-store" } },
+      )
+    }
+  }
 
   // phase-287: idempotent verification outcome (fail-closed on RPC/digest mismatch)
   let verificationOutcome: VerificationOutcome = { verified: false, reason: "not_found" }
@@ -151,8 +184,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       tokenId: tid,
     })
     if (result.ok) {
-      gatedVerified = result.claims.viewer.toUpperCase() === owner.toUpperCase()
-      gatedReason = gatedVerified ? "ok" : "viewer_is_not_owner"
+      const ownerMatch = result.claims.viewer.toUpperCase() === owner.toUpperCase()
+      const delegateMatch = tokenPolicy?.delegation?.delegate.toUpperCase() === result.claims.viewer.toUpperCase()
+      gatedVerified = ownerMatch || delegateMatch
+      gatedReason = gatedVerified ? (delegateMatch && !ownerMatch ? "ok_delegate" : "ok") : "viewer_is_not_owner_or_delegate"
       if (gatedVerified) {
         const { incSecurityCounter } = await import("@/lib/security-counters")
         incSecurityCounter("preview_verify_total")
@@ -188,6 +223,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       gatedReason,
       contractId: PHASE_PROTOCOL_CONTRACT,
       tokenId: tid,
+      ...(tokenFeatureEnabled ? { tokenPolicy } : {}),
       ...(isPhase287Enabled() ? { verification: verificationOutcome } : {}),
       ...(delta ? { delta } : {}),
       ...(isPhase122Enabled() ? { storage: { onChainStub: `delta:${tid}:<hash8>`, note: "Full metadata off-chain (phase-122); on-chain holds stub only. Rollback: unset FEATURE_PHASE_122." } } : {}),

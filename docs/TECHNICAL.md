@@ -430,6 +430,9 @@ NEXT_PUBLIC_FEATURE_PHASE_171=1
 NEXT_PUBLIC_FEATURE_PHASE_172=1
 NEXT_PUBLIC_FEATURE_PHASE_173=1
 # Server-only aliases also accepted: FEATURE_PHASE_104, etc.
+NEXT_PUBLIC_FEATURE_PHASE_295=1
+# Server-side checks for the same feature:
+FEATURE_PHASE_295=1
 ```
 
 Agent tuning (all optional, server-only):
@@ -444,6 +447,8 @@ Agent tuning (all optional, server-only):
 | `PHASE_QUEST_ARC_MAX_STROOPS` | `150000000` (15 PHASELQ) | per-arc reward cap |
 
 Rollback: unset the var or set `0` and restart. No ledger migration to revert; off-chain stores remain but are ignored when flag off. See `PROJECT_ARCHITECTURE.md` §10.
+
+**phase-295 exception:** this flag controls the app read/write surfaces, not contract authorization. The deployed WASM enforces soulbound transfer blocks even with the flag off, and any soulbound/delegation state already written remains on-chain. Rental payments use the configured Soroban authorized token contract in stroops (not a classic asset payment). A redeploy creates a new contract instance; it does not migrate NFT ownership or storage. See [contracts/README.md](../contracts/README.md) and the [spike record](spikes/phase-295-soulbound-delegation-rentals.md).
 
 **Proposed, not registered:** spike batch 550–599 (refundable settlement, live
 updates, collaborative canvas, WebGL viewer) is documented in

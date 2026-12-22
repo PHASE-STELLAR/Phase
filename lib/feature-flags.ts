@@ -112,6 +112,7 @@ import { incSecurityCounter } from "@/lib/security-counters"
  *   and per-item error handling (issue #749)
  * - phase-289: AI pipeline step orchestration with centralized schema validation,
  *   bounded retries and deterministic fallback (issue #750)
+ * - phase-295: soulbound, per-token delegation and rental integration (testnet spike)
  * - phase-251: Phase NFT custodian release flow with signed authorization,
  *   atomic SQLite nonce consumption, artifact verification and audit events (issue #702)
  * - phase-248: Inbound deep links with strict same-origin intent schema, 15-minute
@@ -301,7 +302,8 @@ export type PhaseFeatureFlag =
   | "phase-241"
   | "phase-242"
   | "phase-243"
-  | "phase-227";
+  | "phase-227"
+  | "phase-295";
 
 
 const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
@@ -448,6 +450,7 @@ const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
   "phase-242": ["NEXT_PUBLIC_FEATURE_PHASE_242", "FEATURE_PHASE_242"],
   "phase-243": ["NEXT_PUBLIC_FEATURE_PHASE_243", "FEATURE_PHASE_243"],
   "phase-227": ["NEXT_PUBLIC_FEATURE_PHASE_227", "FEATURE_PHASE_227"],
+  "phase-295": ["NEXT_PUBLIC_FEATURE_PHASE_295", "FEATURE_PHASE_295"],
 };
 
 /** Canonical ordered list of all feature flags (fixes prior missing phase-134/135 & duplicate phase-128). */
@@ -584,6 +587,7 @@ export const ALL_FEATURE_FLAGS: readonly PhaseFeatureFlag[] = [
   "phase-242",
   "phase-243",
   "phase-227",
+  "phase-295",
 ] as const;
 
 function isTruthy(v: string | undefined): boolean {
@@ -720,6 +724,7 @@ export function getEnabledFeatureFlags(): PhaseFeatureFlag[] {
     "phase-267",
     "phase-268",
     "phase-227",
+    "phase-295",
   ];
 
   // Filtering is evaluated at call time, allowing runtime test overrides.
@@ -828,6 +833,7 @@ function envFlagState(flag: PhaseFeatureFlag): {
     "phase-267": process.env.NEXT_PUBLIC_FEATURE_PHASE_267,
     "phase-268": process.env.NEXT_PUBLIC_FEATURE_PHASE_268,
     "phase-227": process.env.NEXT_PUBLIC_FEATURE_PHASE_227,
+    "phase-295": process.env.NEXT_PUBLIC_FEATURE_PHASE_295,
   }
   const keys = FLAG_ENV_MAP[flag] ?? [
     `NEXT_PUBLIC_FEATURE_${flag.replace(/-/g, "_").toUpperCase()}`,

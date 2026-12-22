@@ -805,6 +805,9 @@ export const phaseCopy: Record<
       freighterTransferToastFail: string
       freighterTransferInvalidRecipient: string
       freighterTransferSameAddress: string
+      tokenSoulboundStatus: string
+      tokenDelegationStatus: string
+      tokenPolicyUnavailable: string
       /** Pedestal: comprobar name/symbol/owner_of/token_uri + JSON metadata vs SEP-0050 (Freighter). */
       freighterSep50CheckButton: string
       freighterSep50CheckIntro: string
@@ -1477,6 +1480,9 @@ export const phaseCopy: Record<
       freighterTransferInvalidRecipient: "Enter a valid Stellar public address (G…, 56 characters).",
       freighterTransferSameAddress:
         "Use Ping Freighter index for a self-transfer. Copy a different G-address to the clipboard to move the NFT.",
+      tokenSoulboundStatus: "Soulbound: ownership transfers are blocked; this artifact is not listable.",
+      tokenDelegationStatus: "Transferability and active usage delegation are verified on-chain.",
+      tokenPolicyUnavailable: "Token policy is unavailable; transfer and listing actions remain disabled.",
       freighterSep50CheckButton: "[ CHECK SEP-50 / FREIGHTER READINESS ]",
       freighterSep50CheckIntro:
         "Runs on our server: Soroban name(), symbol(), owner_of, token_uri, then fetches metadata JSON. Freighter still uses its own indexer for auto-list — this only proves the contract + URL match the SEP-0050 draft.",
@@ -2376,6 +2382,9 @@ export const phaseCopy: Record<
       freighterTransferInvalidRecipient: "Ingresá una dirección pública Stellar válida (G…, 56 caracteres).",
       freighterTransferSameAddress:
         "Para self-transfer usá Ping índice Freighter. Copiá otra dirección G al portapapeles para mover el NFT.",
+      tokenSoulboundStatus: "Soulbound: las transferencias de propiedad están bloqueadas; este artefacto no se puede listar.",
+      tokenDelegationStatus: "La transferibilidad y la delegación de uso activa se verifican on-chain.",
+      tokenPolicyUnavailable: "La política del token no está disponible; las acciones de transferencia y listado quedan deshabilitadas.",
       freighterSep50CheckButton: "[ COMPROBAR SEP-50 / FREIGHTER ]",
       freighterSep50CheckIntro:
         "Se ejecuta en nuestro servidor: name(), symbol(), owner_of, token_uri en Soroban y luego el GET del JSON. Freighter sigue usando su propio backend para auto-listar — esto solo confirma que el contrato y la URL encajan con el borrador SEP-0050.",
