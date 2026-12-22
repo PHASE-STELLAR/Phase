@@ -231,3 +231,39 @@ Contract commands are documented in [`contracts/README.md`](../contracts/README.
 - [SEP-0001](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0001.md)
 - [Freighter Docs](https://docs.freighter.app/)
 - [Stellar x402](https://developers.stellar.org/docs/build/agentic-payments/x402)
+
+---
+
+## 12) Signal Concurrency and Collaborative Lore (phase-141)
+
+### Persistence
+
+Signal writes support two backends:
+
+- `SIGNAL_STORE_BACKEND=json` (default local fallback): JSON sidecars protected by an advisory file lock and atomic writes.
+- `SIGNAL_STORE_BACKEND=postgres` with `DATABASE_URL`: durable Postgres storage for multi-instance deployments.
+
+The Postgres signal row includes `id`, monotonic `version`, and JSONB `vector_clock`. Mutations use compare-and-swap updates scoped by signal ID and expected version.
+
+### API contract
+
+- `GET /api/signals/[id]` publishes `ETag: "<version>"` and `current_version`.
+- `PUT /api/signals/[id]` requires `If-Match: <version>`.
+- Reply `POST` requires `parent_version` and rejects stale parent versions with `409`.
+- CRDT routes and the collaborative UI are gated by `FEATURE_PHASE_141` / `NEXT_PUBLIC_FEATURE_PHASE_141`.
+- Stale writes increment `signal_version_conflicts` without exposing signal IDs or wallet addresses.
+
+### CRDT transport
+
+The Yjs prototype exposes `GET/POST /api/signals/[id]/crdt` and a WebSocket room at `/signals/[id]`. Updates are commutative Yjs operations, and state-vector diffs allow late replicas to catch up. Committing a draft republishes canonical lore through the normal version/CAS route.
+
+### Migration and rollback
+
+```bash
+npm run migrate:signals:postgres -- --dry-run
+npm run migrate:signals:postgres
+```
+
+Set `FEATURE_PHASE_141=0` or unset both phase-141 environment variables to disable CRDT routes and UI. Canonical signal/PUT behavior remains available. The JSON/CRDT scratch sidecars remain inert and can be migrated later.
+
+The spike evidence and 50-writer recommendation are recorded in `docs/spikes/207-signal-crdt-benchmark.md`.

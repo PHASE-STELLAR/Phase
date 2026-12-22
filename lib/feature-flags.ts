@@ -9,15 +9,22 @@
  * - phase-122: off-chain metadata delta storage
  * - phase-123: IPFS timeout fallback chain
  * - phase-124: metadata version migration tool
+ * - phase-141: CRDT collaborative lore draft for signals
  */
 
-export type PhaseFeatureFlag = "phase-121" | "phase-122" | "phase-123" | "phase-124"
+export type PhaseFeatureFlag =
+  | "phase-121"
+  | "phase-122"
+  | "phase-123"
+  | "phase-124"
+  | "phase-141"
 
 const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
   "phase-121": ["NEXT_PUBLIC_FEATURE_PHASE_121", "FEATURE_PHASE_121"],
   "phase-122": ["NEXT_PUBLIC_FEATURE_PHASE_122", "FEATURE_PHASE_122"],
   "phase-123": ["NEXT_PUBLIC_FEATURE_PHASE_123", "FEATURE_PHASE_123"],
   "phase-124": ["NEXT_PUBLIC_FEATURE_PHASE_124", "FEATURE_PHASE_124"],
+  "phase-141": ["NEXT_PUBLIC_FEATURE_PHASE_141", "FEATURE_PHASE_141"],
 }
 
 function isTruthy(v: string | undefined): boolean {
@@ -40,7 +47,13 @@ export function featureFlagEnvKeys(flag: PhaseFeatureFlag): string[] {
 }
 
 export function getEnabledFeatureFlags(): PhaseFeatureFlag[] {
-  const all: PhaseFeatureFlag[] = ["phase-121", "phase-122", "phase-123", "phase-124"]
+  const all: PhaseFeatureFlag[] = [
+    "phase-121",
+    "phase-122",
+    "phase-123",
+    "phase-124",
+    "phase-141",
+  ]
   return all.filter(isFeatureEnabled)
 }
 

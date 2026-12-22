@@ -141,3 +141,17 @@ Flags are read via `lib/feature-flags.ts:isFeatureEnabled`. Client flags use `NE
   - relevant API docs
 - Contract/address changes require synchronized env and docs updates.
 - Flag-gated features must document rollback in this table and in `docs/TECHNICAL.md` § Feature Flags.
+
+## 12) Signal collaborative lore architecture (phase-141 spike)
+
+The signal service separates collaborative scratch state from committed lore:
+
+- Live collaborative drafts use Yjs `Y.Doc` text fields and WebSocket/HTTP update transport.
+- The JSON fallback is protected by a per-file lock and atomic writes; it is not deployment-safe across independent serverless instances.
+- Postgres is the durable multi-instance backend. Signal rows use `id` as primary key, monotonic `version`, and JSONB `vector_clock`.
+- Lore PUT operations require `If-Match: <version>` and use CAS updates.
+- Reply creation requires `parent_version` so a reply cannot be composed against stale canonical lore.
+- The CRDT draft is scratch state; canonical lore changes are committed only through the version-guarded PUT path.
+- Conflicts are exposed through `signal_version_conflicts`; metrics do not include signal IDs or wallet identities.
+
+See `docs/spikes/207-signal-crdt-benchmark.md` for the 50-writer benchmark and recommendation.

@@ -8,6 +8,7 @@
     "interact": "next dev",
     "lint": "eslint .",
     "diagnose": "tsx diagnose-env.ts",
+    "migrate:signals:postgres": "tsx scripts/migrate-signals-to-postgres.ts",
     "set:issuer-home-domain": "cd scripts && npm run set:issuer-home-domain",
     "classic:issuer-to-distributor": "cd scripts && npm run issuer-to-distributor",
     "classic:distributor-trust-and-pay": "cd scripts && npm run distributor-trust-and-pay",
@@ -68,6 +69,7 @@
     "nanoid": "^5.1.9",
     "next": "16.2.2",
     "next-themes": "^0.4.6",
+    "pg": "^8.23.1",
     "react": "19.2.0",
     "react-day-picker": "9.8.0",
     "react-dom": "19.2.0",
@@ -79,7 +81,9 @@
     "tailwind-merge": "^3.3.1",
     "tailwindcss-animate": "^1.0.7",
     "vaul": "^1.1.2",
+    "ws": "^8.23.4",
     "x402-stellar": "^0.2.0",
+    "yjs": "^13.6.33",
     "zod": "3.25.76"
   },
   "overrides": {
@@ -88,8 +92,11 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.9",
     "@types/node": "^22",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/ws": "^8.18.2",
+    "ot-text-unicode": "^4.0.0",
     "postcss": "^8.5",
     "tailwindcss": "^4.1.9",
     "tsx": "^4.21.0",

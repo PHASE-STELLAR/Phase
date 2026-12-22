@@ -127,7 +127,13 @@ export default async function SignalDetailPage({ params }: Props) {
         </article>
 
         {/* Replies + compose (client island) */}
-        <SignalDetailClient signalId={id} initialReplies={replies} />
+        <SignalDetailClient
+          signalId={id}
+          initialReplies={replies}
+          initialVersion={signal.version}
+          initialTitle={signal.title}
+          initialBody={signal.body}
+        />
       </div>
     </div>
   )

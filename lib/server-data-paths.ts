@@ -12,6 +12,8 @@ const FILES = {
   profileSocials: "profile-socials.json",
   signals: "signals.json",
   signalReplies: "signal-replies.json",
+  signalVersions: "signal-versions.json",
+  signalCrdt: "signal-crdt.json",
   profileFollows: "profile-follows.json",
   notifications: "notifications.json",
   marketListings: "market-listings.json",
