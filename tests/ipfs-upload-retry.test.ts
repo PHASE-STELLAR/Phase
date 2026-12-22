@@ -1,13 +1,12 @@
+import { describe, it, vi } from "vitest"
 /**
  * phase-120: IPFS upload retry with exponential backoff + checksum — tests
- * Run: npx tsx tests/ipfs-upload-retry.test.ts
+ * Run: npx vitest run tests/ipfs-upload-retry.test.ts
  */
 
 import assert from "node:assert/strict"
 
 // enable flag
-process.env.NEXT_PUBLIC_FEATURE_PHASE_120 = "1"
-process.env.FEATURE_PHASE_120 = "1"
 
 import {
   computeSha256Hex,
@@ -19,6 +18,11 @@ import {
   isPhase120Enabled,
   IpfsUploadRetryConfigSchema,
 } from "@/lib/ipfs-upload-retry"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_120 = "1"
+  process.env.FEATURE_PHASE_120 = "1"
+})
 
 async function testChecksum() {
   const bytes = Buffer.from("hello phase")
@@ -129,19 +133,12 @@ async function testFlag() {
   console.log("✓ flag enabled check (", before, "→", mod.isPhase120Enabled(), ")")
 }
 
-async function main() {
-  console.log("=== phase-120 tests ===")
-  await testChecksum()
-  await testBackoff()
-  await testConfig()
-  await testPinRetrySuccess()
-  await testPinRetryExhausted()
-  await testUploadClientRetry()
-  await testFlag()
-  console.log("=== phase-120 all passed ===")
-}
-
-main().catch((e) => {
-  console.error("phase-120 test failed:", e)
-  process.exit(1)
+describe("ipfs-upload-retry", () => {
+  it("checksum", testChecksum)
+  it("backoff", testBackoff)
+  it("config", testConfig)
+  it("pin retry success", testPinRetrySuccess)
+  it("pin retry exhausted", testPinRetryExhausted)
+  it("upload client retry", testUploadClientRetry)
+  it("flag", testFlag)
 })

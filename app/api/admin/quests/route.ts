@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { adminAuthorizationFailure } from "@/lib/admin-key"
 import {
   getQuestRegistry,
   updateQuestDefinition,
@@ -9,6 +10,7 @@ import {
   reorderQuests,
   type QuestDefinition,
 } from "@/lib/quest-registry"
+import { ARC_LIMITS, QuestArcError, STEP_CATALOG, isQuestArcsEnabled, revokeArc } from "@/lib/quest-arcs"
 
 /**
  * Admin API for managing quest definitions
@@ -22,21 +24,11 @@ import {
 export const dynamic = 'force-dynamic'
 
 // Simple admin authentication - replace with proper auth in production
-function validateAdminAuth(req: NextRequest): boolean {
-  const authHeader = req.headers.get("authorization")
-  const adminToken = process.env.ADMIN_API_TOKEN?.trim()
-  
-  if (!adminToken) {
-    console.warn("[admin/quests] ADMIN_API_TOKEN not configured - admin API disabled")
-    return false
-  }
-  
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return false
-  }
-  
-  const token = authHeader.substring(7)
-  return token === adminToken
+function validateAdminAuth(req: NextRequest): NextResponse | null {
+  const failure = adminAuthorizationFailure(req)
+  return failure
+    ? NextResponse.json({ error: failure.error }, { status: failure.status })
+    : null
 }
 
 /**
@@ -44,15 +36,31 @@ function validateAdminAuth(req: NextRequest): boolean {
  * Returns the complete quest registry
  */
 export async function GET(req: NextRequest) {
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 }
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   try {
     const registry = await getQuestRegistry()
+    // phase-147: the closed step catalog generated arcs may draw from, so an
+    // operator reviewing static quests sees what arcs can (and cannot) ask for.
+    if (isQuestArcsEnabled()) {
+      const arcCatalog = Object.entries(STEP_CATALOG).map(([kind, entry]) => ({
+        kind,
+        condition: entry.condition(null).type,
+        onchain: entry.onchain,
+        farmable: entry.farmable,
+        difficulty: entry.difficulty,
+      }))
+      return NextResponse.json({
+        ...registry,
+        arcCatalog,
+        arcLimits: {
+          farmableMaxShare: ARC_LIMITS.FARMABLE_MAX_SHARE,
+          maxArcsPerWindow: ARC_LIMITS.MAX_ARCS_PER_WINDOW,
+          ttlMs: ARC_LIMITS.TTL_MS,
+        },
+      })
+    }
     return NextResponse.json(registry)
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
@@ -66,12 +74,8 @@ export async function GET(req: NextRequest) {
  * Body: QuestDefinition
  */
 export async function POST(req: NextRequest) {
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 }
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   try {
     const body = (await req.json()) as QuestDefinition
@@ -98,12 +102,8 @@ export async function POST(req: NextRequest) {
  * Body: { action: "toggle" | "updateReward" | "update" | "reorder", questId?: string, ... }
  */
 export async function PATCH(req: NextRequest) {
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 }
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   try {
     const body = (await req.json()) as {
@@ -180,14 +180,24 @@ export async function PATCH(req: NextRequest) {
  * Remove a quest from the registry
  */
 export async function DELETE(req: NextRequest) {
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 }
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   try {
+    // phase-147: `?arcId=` revokes a generated arc (claimed steps stay paid).
+    const arcId = req.nextUrl.searchParams.get("arcId")
+    if (arcId && isQuestArcsEnabled()) {
+      try {
+        const arc = revokeArc(arcId)
+        return NextResponse.json({ ok: true, arcId, status: arc.status })
+      } catch (e) {
+        if (e instanceof QuestArcError) {
+          return NextResponse.json({ error: e.code }, { status: e.code === "NOT_FOUND" ? 404 : 409 })
+        }
+        throw e
+      }
+    }
+
     const questId = req.nextUrl.searchParams.get("questId")
     
     if (!questId) {

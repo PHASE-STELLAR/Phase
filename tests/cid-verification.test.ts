@@ -1,6 +1,7 @@
+import { describe, it } from "vitest"
 /**
  * CID verification + metadata_uri allowlist (issue #229) — tests
- * Run: npx tsx tests/cid-verification.test.ts
+ * Run: npx vitest run tests/cid-verification.test.ts
  */
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
@@ -153,22 +154,16 @@ function testCountersIncrement() {
   assert.ok(getSecurityCounter("cid_verified") > 0, "a verified cid must be counted")
 }
 
-async function main() {
-  testVerifyAcceptsMatchingPayload(); console.log("✓ accepts a payload matching its CID")
-  testVerifyRejectsAttackerPayloadUnderRealCid(); console.log("✓ rejects attacker bytes under a valid CID")
-  testVerifyRejectsMalformedCid(); console.log("✓ rejects a malformed CID")
-  testVerifyRejectsBlake2bAsUnverifiable(); console.log("✓ reports blake2b CID as unverifiable")
-  testVerifyCidV0(); console.log("✓ verifies CIDv0 both ways")
-  testBase32RoundTrip(); console.log("✓ base32 round-trips")
-  testCacheControlSplit(); console.log("✓ public only for verified non-gated CID")
-  testMetadataUriAllowlist(); console.log("✓ accepts ipfs:// metadata_uri")
-  testMetadataUriRejectsNonIpfsScheme(); console.log("✓ rejects https metadata_uri")
-  testMetadataUriRejectsMalformed(); console.log("✓ rejects malformed metadata_uri")
-  testCountersIncrement(); console.log("✓ counters record mismatches, rejections, verifications")
-  console.log("\nAll CID verification tests passed.")
-}
-
-main().catch((error) => {
-  console.error(error)
-  process.exit(1)
+describe("cid-verification", () => {
+  it("accepts a payload matching its CID", testVerifyAcceptsMatchingPayload)
+  it("rejects attacker bytes under a valid CID", testVerifyRejectsAttackerPayloadUnderRealCid)
+  it("rejects a malformed CID", testVerifyRejectsMalformedCid)
+  it("reports blake2b CID as unverifiable", testVerifyRejectsBlake2bAsUnverifiable)
+  it("verifies CIDv0 both ways", testVerifyCidV0)
+  it("base32 round-trips", testBase32RoundTrip)
+  it("public only for verified non-gated CID", testCacheControlSplit)
+  it("accepts ipfs:// metadata_uri", testMetadataUriAllowlist)
+  it("rejects https metadata_uri", testMetadataUriRejectsNonIpfsScheme)
+  it("rejects malformed metadata_uri", testMetadataUriRejectsMalformed)
+  it("counters record mismatches, rejections, verifications", testCountersIncrement)
 })

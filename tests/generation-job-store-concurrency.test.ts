@@ -6,16 +6,10 @@
  * snapshot that never saw the others' jobs). The store serialises the cycle, so
  * all 100 must survive.
  *
- * Run: npx tsx --test tests/generation-job-store-concurrency.test.ts
+ * Run: npx vitest run tests/generation-job-store-concurrency.test.ts
  */
-import { describe, it, before, after } from "node:test"
+import { describe, it } from "vitest"
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import path from "node:path"
-
-const dataDir = await mkdtemp(path.join(tmpdir(), "phase-gen-jobs-"))
-process.env.PHASE_SERVER_DATA_DIR = dataDir
 
 import {
   createGenerationJob,
@@ -28,8 +22,6 @@ import {
 const CONCURRENCY = 100
 
 describe("generation job store concurrency (#243)", () => {
-  after(() => rm(dataDir, { recursive: true, force: true }))
-
   it("loses no writes across 100 concurrent creates", async () => {
     await _resetGenerationJobStore()
 

@@ -1,6 +1,5 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { z } from "zod";
+import { readJsonFile, updateJsonFile, updateStore } from "@/lib/json-store";
 import { serverDataJsonPath } from "@/lib/server-data-paths";
 import { isFeatureEnabled } from "@/lib/feature-flags";
 
@@ -12,24 +11,18 @@ export type ProfileData = {
   avatar_token_id?: number;
   avatar_image_url?: string;
   locale?: ProfileLocale;
+  tos_version?: string;
+  privacy_version?: string;
+  accepted_at?: number;
   updated_at: number;
+  version?: number;
+  completeness?: { score: number; completedFields: number; totalFields: number };
 };
 
 type ProfileStore = Record<string, ProfileData>;
 
 async function readStore(): Promise<ProfileStore> {
-  try {
-    const raw = await readFile(serverDataJsonPath("profileSocials"), "utf8");
-    return JSON.parse(raw) as ProfileStore;
-  } catch {
-    return {};
-  }
-}
-
-async function writeStore(data: ProfileStore): Promise<void> {
-  const filePath = serverDataJsonPath("profileSocials");
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, JSON.stringify(data, null, 2), "utf8");
+  return readJsonFile<ProfileStore>(serverDataJsonPath("profileSocials"), {});
 }
 
 export async function getProfile(wallet: string): Promise<ProfileData | null> {
@@ -40,15 +33,95 @@ export async function getProfile(wallet: string): Promise<ProfileData | null> {
 export async function saveProfile(
   wallet: string,
   data: Omit<ProfileData, "updated_at">,
+  options: { expectedVersion?: number | null } = {},
 ): Promise<ProfileData> {
-  const store = await readStore();
+  if (isFeatureEnabled("phase-262")) {
+    if (await getProfile(wallet)) {
+      const { assertNoLegalHold } = await import("@/lib/legal-hold")
+      await assertNoLegalHold("wallet", wallet, "save_profile")
+    }
+    const saved = await updateStore<ProfileStore, ProfileData>("profileSocials", (store) => {
+      const existing = store[wallet]
+      const currentVersion = existing?.version ?? 0
+      if (options.expectedVersion === undefined || options.expectedVersion !== currentVersion) {
+        throw new ProfileVersionConflictError(currentVersion)
+      }
+
+      const changed = PROFILE_MUTABLE_FIELDS.some((field) => existing?.[field] !== data[field])
+      if (!changed && existing) {
+        return {
+          ...existing,
+          version: existing.version ?? currentVersion,
+          completeness: existing.completeness ?? computeProfileCompleteness(existing),
+        }
+      }
+
+      const profileFields = { ...data }
+      const entry: ProfileData = {
+        ...profileFields,
+        version: currentVersion + 1,
+        updated_at: Date.now(),
+        completeness: computeProfileCompleteness(profileFields),
+      }
+      store[wallet] = entry
+      return entry
+    })
+    return saved
+  }
+
+  const existing = await getProfile(wallet);
+  if (existing) {
+    const { assertNoLegalHold } = await import("@/lib/legal-hold");
+    await assertNoLegalHold("wallet", wallet, "save_profile");
+  }
   const entry: ProfileData = {
     ...data,
     updated_at: Date.now(),
   };
-  store[wallet] = entry;
-  await writeStore(store);
+  await updateStore<ProfileStore>("profileSocials", (store) => {
+    store[wallet] = entry;
+  });
   return entry;
+}
+
+export class ProfileVersionConflictError extends Error {
+  constructor(readonly currentVersion: number) {
+    super("Profile version conflict")
+    this.name = "ProfileVersionConflictError"
+  }
+}
+
+const PROFILE_MUTABLE_FIELDS = [
+  "display_name",
+  "twitter",
+  "discord",
+  "telegram",
+  "avatar_token_id",
+  "avatar_image_url",
+  "locale",
+  "tos_version",
+  "privacy_version",
+  "accepted_at",
+] as const satisfies readonly (keyof ProfileData)[]
+
+const PROFILE_COMPLETENESS_FIELDS = [
+  (profile: Pick<ProfileData, "display_name">) => Boolean(profile.display_name?.trim()),
+  (profile: Pick<ProfileData, "avatar_token_id" | "avatar_image_url">) =>
+    profile.avatar_token_id !== undefined || Boolean(profile.avatar_image_url?.trim()),
+  (profile: Pick<ProfileData, "twitter">) => Boolean(profile.twitter?.trim()),
+  (profile: Pick<ProfileData, "discord">) => Boolean(profile.discord?.trim()),
+  (profile: Pick<ProfileData, "telegram">) => Boolean(profile.telegram?.trim()),
+] as const
+
+export function computeProfileCompleteness(
+  profile: Pick<ProfileData, "display_name" | "avatar_token_id" | "avatar_image_url" | "twitter" | "discord" | "telegram">,
+) {
+  const completedFields = PROFILE_COMPLETENESS_FIELDS.filter((field) => field(profile)).length
+  return {
+    score: Math.round((completedFields / PROFILE_COMPLETENESS_FIELDS.length) * 100),
+    completedFields,
+    totalFields: PROFILE_COMPLETENESS_FIELDS.length,
+  }
 }
 
 // phase-102: locale preference support for profile localization.
@@ -156,7 +229,7 @@ export async function saveProfileLocalePreference(
   await saveProfile(wallet, {
     ...(profile ?? {}),
     locale: resolved.locale,
-  });
+  }, { expectedVersion: profile?.version ?? 0 });
   return resolved;
 }
 // phase-96: human-readable profile handle resolution.
@@ -178,7 +251,9 @@ export type ProfileHandleResolution =
   | {
       ok: false;
       error: string;
-      code: "FLAG_DISABLED" | "NOT_FOUND" | "INVALID_HANDLE" | "HANDLE_TAKEN";
+      code: "FLAG_DISABLED" | "NOT_FOUND" | "INVALID_HANDLE" | "HANDLE_TAKEN" | "HANDLE_HELD";
+      /** HANDLE_HELD: when the released handle can be claimed by another wallet. */
+      availableAt?: number;
       featureEnabled: boolean;
     };
 
@@ -187,6 +262,15 @@ const PROFILE_HANDLE_MAX = 24;
 const PROFILE_HANDLE_PATTERN = /^[a-z0-9][a-z0-9._-]*[a-z0-9]$/;
 
 type ArtistAliasStore = Record<string, { alias: string; updatedAt: number }>;
+
+/**
+ * Spike 517 / phase-291: a handle a wallet gives up stays held for that wallet
+ * for HANDLE_RELEASE_HOLD_MS. Without the hold, the moment a creator renames,
+ * any wallet could take their old handle and every link, mention and follow
+ * that names it would point at the impostor.
+ */
+export const HANDLE_RELEASE_HOLD_MS = 30 * 24 * 60 * 60 * 1000;
+type HandleHoldStore = Record<string, { previousWallet: string; releasedAt: number }>;
 
 function isPhase96Enabled(): boolean {
   const value = (
@@ -217,19 +301,10 @@ function validateProfileHandle(handle: string): string | null {
 }
 
 async function readArtistAliasStore(): Promise<ArtistAliasStore> {
-  try {
-    const raw = await readFile(serverDataJsonPath("artistProfiles"), "utf8");
-    const parsed = JSON.parse(raw) as ArtistAliasStore;
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-async function writeArtistAliasStore(data: ArtistAliasStore): Promise<void> {
-  const filePath = serverDataJsonPath("artistProfiles");
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, JSON.stringify(data, null, 2), "utf8");
+  return readJsonFile<ArtistAliasStore>(
+    serverDataJsonPath("artistProfiles"),
+    {},
+  );
 }
 
 export async function resolveProfileHandle(
@@ -308,13 +383,63 @@ export async function saveProfileHandle(
     };
   }
 
-  const store = await readArtistAliasStore();
-  const taken = Object.entries(store).find(
-    ([wallet, profile]) =>
-      wallet !== walletAddress &&
-      normalizeProfileHandle(profile.alias) === normalized,
+  const holdReleased = isFeatureEnabled("phase-291");
+  const now = Date.now();
+  let heldUntil = 0;
+
+  // Uniqueness is checked inside the store lock. Reading first and writing
+  // after let two wallets concurrently claim the same handle. The hold sidecar
+  // is a different file, so taking its lock inside this one cannot deadlock;
+  // nothing takes the two locks in the opposite order.
+  const claim = await updateStore<ArtistAliasStore, "ok" | "taken" | "held">(
+    "artistProfiles",
+    async (store) => {
+      const taken = Object.entries(store).find(
+        ([wallet, profile]) =>
+          wallet !== walletAddress &&
+          normalizeProfileHandle(profile.alias) === normalized,
+      );
+      if (taken) return "taken";
+      const previous = store[walletAddress]
+        ? normalizeProfileHandle(store[walletAddress].alias)
+        : null;
+      if (holdReleased) {
+        const held = await updateStore<HandleHoldStore, boolean>("profileHandleHolds", (holds) => {
+          for (const [handle, hold] of Object.entries(holds)) {
+            if (now - hold.releasedAt >= HANDLE_RELEASE_HOLD_MS) delete holds[handle];
+          }
+          const hold = holds[normalized];
+          if (hold && hold.previousWallet !== walletAddress) {
+            heldUntil = hold.releasedAt + HANDLE_RELEASE_HOLD_MS;
+            return true;
+          }
+          // Reclaiming your own released handle ends its hold.
+          delete holds[normalized];
+          if (previous && previous !== normalized) {
+            holds[previous] = { previousWallet: walletAddress, releasedAt: now };
+          }
+          return false;
+        });
+        if (held) return "held";
+      }
+      store[walletAddress] = { alias: normalized, updatedAt: now };
+      return "ok";
+    },
   );
-  if (taken) {
+
+  if (claim === "held") {
+    const { incSecurityCounter } = await import("@/lib/security-counters");
+    incSecurityCounter("profile_handle_takeover_blocked");
+    return {
+      ok: false,
+      error: "This handle was recently released by another wallet and is on hold",
+      code: "HANDLE_HELD",
+      availableAt: heldUntil,
+      featureEnabled,
+    };
+  }
+
+  if (claim === "taken") {
     return {
       ok: false,
       error: "Handle is already linked to another wallet",
@@ -323,14 +448,11 @@ export async function saveProfileHandle(
     };
   }
 
-  const updatedAt = Date.now();
-  store[walletAddress] = { alias: normalized, updatedAt };
-  await writeArtistAliasStore(store);
   return {
     ok: true,
     walletAddress,
     handle: normalized,
-    updatedAt,
+    updatedAt: now,
     featureEnabled,
   };
 }
@@ -809,29 +931,26 @@ export async function recordTrendingSignal(
   bucketSizeMs: number = 3600000,
 ): Promise<void> {
   if (!isPhase87Enabled()) return;
-  const store = await readJson<TrendingStore>(
-    serverDataJsonPath("trendingSignals"),
-  );
   const now = Date.now();
   const bucketStart = Math.floor(now / bucketSizeMs) * bucketSizeMs;
   const bucketEnd = bucketStart + bucketSizeMs;
 
-  const signal = store[wallet] ?? { wallet, score: 0, buckets: [] };
-  let bucket = signal.buckets.find((b) => b.start === bucketStart);
+  await updateStore<TrendingStore>("trendingSignals", (store) => {
+    const signal = store[wallet] ?? { wallet, score: 0, buckets: [] };
+    let bucket = signal.buckets.find((b) => b.start === bucketStart);
 
-  if (!bucket) {
-    bucket = { start: bucketStart, end: bucketEnd, views: 0, engagement: 0 };
-    signal.buckets.push(bucket);
-  }
+    if (!bucket) {
+      bucket = { start: bucketStart, end: bucketEnd, views: 0, engagement: 0 };
+      signal.buckets.push(bucket);
+    }
 
-  bucket.views++;
-  signal.score = signal.buckets.reduce(
-    (sum, b) => sum + b.views + b.engagement,
-    0,
-  );
-  store[wallet] = signal;
-
-  await writeJson(serverDataJsonPath("trendingSignals"), store);
+    bucket.views++;
+    signal.score = signal.buckets.reduce(
+      (sum, b) => sum + b.views + b.engagement,
+      0,
+    );
+    store[wallet] = signal;
+  });
 }
 
 export async function getTrendingSignals(
@@ -875,15 +994,8 @@ export async function getTrendingSignals(
 // Rollback: unset the flag → enforceFaucetClaimRateLimit throws FLAG_DISABLED
 //           and the faucet route keeps its legacy JSON counter. No migration.
 
-export function isFaucetRateLimitRedisEnabled(): boolean {
-  const v = (
-    process.env.NEXT_PUBLIC_FEATURE_PHASE_51 ??
-    process.env.FEATURE_PHASE_51 ??
-    ""
-  )
-    .trim()
-    .toLowerCase();
-  return v === "1" || v === "true" || v === "yes" || v === "on";
+export function isFaucetRateLimitRedisEnabled(wallet?: string): boolean {
+  return isFeatureEnabled("phase-51", wallet ? { wallet } : undefined);
 }
 
 export function flag51RollbackNote(): string {
@@ -1089,19 +1201,7 @@ export function auditFaucetRateLimitWiring(): { ok: boolean; note: string } {
 }
 
 async function readJson<T extends object>(filePath: string): Promise<T> {
-  try {
-    return JSON.parse(await readFile(filePath, "utf8")) as T;
-  } catch {
-    return {} as T;
-  }
-}
-
-async function writeJson<T extends object>(
-  filePath: string,
-  data: T,
-): Promise<void> {
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, JSON.stringify(data, null, 2), "utf8");
+  return readJsonFile<T>(filePath, {} as T);
 }
 
 // ── Issues #65 / #66 (phase-137): structured error taxonomy ───────────────────

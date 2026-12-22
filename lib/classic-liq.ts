@@ -1,7 +1,10 @@
+import { incSecurityCounter } from "@/lib/security-counters"
+import { createHash } from "node:crypto"
 import {
   Account,
   Asset,
   BASE_FEE,
+  Memo,
   Networks,
   Operation,
   StrKey,
@@ -10,6 +13,8 @@ import {
 import { DEFAULT_LIQUIDITY_ASSET_CODE } from "@/lib/phase-contract-defaults"
 import { HORIZON_URL } from "@/lib/phase-protocol"
 import { isFeatureEnabled } from "@/lib/feature-flags"
+import { ClassicDestinationError } from "@/lib/phase-error-taxonomy"
+import { parseClassicAccountAddress, type ParsedStellarAddress } from "@/lib/stellar-address"
 
 export type ClassicLiqAsset = {
   code: string
@@ -20,6 +25,8 @@ export type ClassicLiqWalletStatus = {
   accountExists: boolean
   hasTrustline: boolean
   balance: string | null
+  /** SEP-0029: the account rejects incoming payments that carry no memo. */
+  memoRequired: boolean
 }
 
 type HorizonBalance = {
@@ -32,6 +39,8 @@ type HorizonBalance = {
 type HorizonAccountResponse = {
   sequence?: string
   balances?: HorizonBalance[]
+  /** Account data entries, base64-encoded values. */
+  data?: Record<string, string>
 }
 
 /** Cuerpo JSON de `GET /accounts/:id` en Horizon testnet (secuencia + balances). */
@@ -47,10 +56,11 @@ export function nativeXlmBalanceFromHorizonAccount(data: TestnetHorizonAccountJs
  * Una sola lectura de cuenta antes de armar changeTrust + firmar (menos awaits → mejor para Albedo, xBull, etc.).
  */
 export async function fetchTestnetHorizonAccountJson(walletAddress: string): Promise<TestnetHorizonAccountJson> {
-  if (!StrKey.isValidEd25519PublicKey(walletAddress)) {
+  const parsed = parseClassicAccountAddress(walletAddress)
+  if (!parsed) {
     throw new Error("Invalid wallet address.")
   }
-  const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(walletAddress)}`, {
+  const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(parsed.baseAccount)}`, {
     headers: { Accept: "application/json" },
     cache: "no-store",
   })
@@ -190,15 +200,16 @@ export async function readClassicWalletStatus(
   walletAddress: string,
   asset: ClassicLiqAsset,
 ): Promise<ClassicLiqWalletStatus> {
-  if (!StrKey.isValidEd25519PublicKey(walletAddress)) {
-    return { accountExists: false, hasTrustline: false, balance: null }
+  const parsed = parseClassicAccountAddress(walletAddress)
+  if (!parsed) {
+    return { accountExists: false, hasTrustline: false, balance: null, memoRequired: false }
   }
-  const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(walletAddress)}`, {
+  const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(parsed.baseAccount)}`, {
     headers: { Accept: "application/json" },
     cache: "no-store",
   })
   if (res.status === 404) {
-    return { accountExists: false, hasTrustline: false, balance: null }
+    return { accountExists: false, hasTrustline: false, balance: null, memoRequired: false }
   }
   if (!res.ok) {
     throw new Error(`Horizon account lookup failed (${res.status})`)
@@ -212,6 +223,7 @@ export async function readClassicWalletStatus(
     accountExists: true,
     hasTrustline: Boolean(line),
     balance: typeof line?.balance === "string" ? line.balance : null,
+    memoRequired: horizonAccountRequiresMemo(data),
   }
 }
 
@@ -219,10 +231,11 @@ export async function readClassicWalletStatus(
  * Read native XLM balance from Horizon
  */
 export async function readNativeXlmBalance(walletAddress: string): Promise<number | null> {
-  if (!StrKey.isValidEd25519PublicKey(walletAddress)) {
+  const parsed = parseClassicAccountAddress(walletAddress)
+  if (!parsed) {
     return null
   }
-  const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(walletAddress)}`, {
+  const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(parsed.baseAccount)}`, {
     headers: { Accept: "application/json" },
     cache: "no-store",
   })
@@ -231,6 +244,82 @@ export async function readNativeXlmBalance(walletAddress: string): Promise<numbe
   }
   const data = (await res.json()) as HorizonAccountResponse
   return nativeXlmBalanceFromHorizonAccount(data)
+}
+
+// ─── CAP-27 / SEP-0029: Classic payment destination preflight ───────────────
+// Custodial destinations (exchanges, anchors) either hand out `M...` muxed
+// addresses or set `config.memo_required` so a memo-less payment is rejected
+// instead of landing unattributed in an omnibus account. Every Classic payout,
+// refund or withdrawal runs this check before anything is signed.
+
+/** SEP-0029 account data key. */
+export const SEP29_MEMO_REQUIRED_DATA_KEY = "config.memo_required"
+/** Horizon returns data values base64-encoded: `"1"` → `"MQ=="`. */
+export const SEP29_MEMO_REQUIRED_VALUE = "MQ=="
+
+export function horizonAccountRequiresMemo(account: Pick<TestnetHorizonAccountJson, "data">): boolean {
+  return account.data?.[SEP29_MEMO_REQUIRED_DATA_KEY] === SEP29_MEMO_REQUIRED_VALUE
+}
+
+export type ClassicPaymentMemo = { type: "text"; value: string } | { type: "id"; value: string }
+
+const MEMO_TEXT_MAX_BYTES = 28
+const UINT64_MAX = 0xffffffffffffffffn
+
+/**
+ * Parse a caller-supplied destination memo. Empty → `null`. `memoType: "id"`
+ * must be an unsigned 64-bit integer; text memos are capped at 28 UTF-8 bytes.
+ */
+export function parseClassicPaymentMemo(memo: unknown, memoType: unknown = "text"): ClassicPaymentMemo | null {
+  if (memo == null) return null
+  if (typeof memo !== "string") throw new ClassicDestinationError("MEMO_INVALID", "Memo must be a string.")
+  const value = memo.trim()
+  if (!value) return null
+  if (memoType === "id") {
+    if (!/^\d{1,20}$/.test(value) || BigInt(value) > UINT64_MAX) {
+      throw new ClassicDestinationError("MEMO_INVALID", "Memo ID must be an unsigned 64-bit integer.")
+    }
+    return { type: "id", value: BigInt(value).toString() }
+  }
+  if (memoType !== "text") throw new ClassicDestinationError("MEMO_INVALID", "memoType must be \"text\" or \"id\".")
+  if (new TextEncoder().encode(value).length > MEMO_TEXT_MAX_BYTES) {
+    throw new ClassicDestinationError("MEMO_INVALID", `Memo text must be at most ${MEMO_TEXT_MAX_BYTES} bytes.`)
+  }
+  return { type: "text", value }
+}
+
+export function toStellarMemo(memo: ClassicPaymentMemo): Memo {
+  return memo.type === "id" ? Memo.id(memo.value) : Memo.text(memo.value)
+}
+
+export type ClassicPaymentDestination = Exclude<ParsedStellarAddress, { kind: "contract" }>
+
+/** `G...` / `M...` destination or a typed `INVALID_DESTINATION` error. */
+export function resolveClassicPaymentDestination(raw: unknown): ClassicPaymentDestination {
+  const parsed = typeof raw === "string" ? parseClassicAccountAddress(raw) : null
+  if (!parsed) {
+    throw new ClassicDestinationError(
+      "INVALID_DESTINATION",
+      "Destination must be a Stellar account (G...) or muxed account (M...).",
+    )
+  }
+  return parsed
+}
+
+/**
+ * Fail fast, before signing, when a SEP-0029 `memo_required` account would
+ * receive a payment carrying neither a memo nor a muxed `M...` id.
+ */
+export function assertSep29MemoSatisfied(
+  destination: ClassicPaymentDestination,
+  memoRequired: boolean,
+  memo: ClassicPaymentMemo | null,
+): void {
+  if (!memoRequired || memo || destination.kind === "muxed") return
+  throw new ClassicDestinationError(
+    "MEMO_REQUIRED",
+    "Destination account requires a memo (SEP-0029). Provide a memo or a muxed M... address.",
+  )
 }
 
 export async function buildClassicTrustlineTransactionXdr(
@@ -244,10 +333,19 @@ export async function buildClassicTrustlineTransactionXdr(
 }
 
 export function parseSignedTxXdr(result: unknown): string | null {
-  if (!result || typeof result !== "object") return null
-  const r = result as { signedTxXdr?: string; signedTransaction?: string }
-  return r.signedTxXdr || r.signedTransaction || null
+  if (!result) return null
+  if (typeof result === "string") return result.trim() || null
+  if (typeof result !== "object") return null
+  const r = result as {
+    signedTxXdr?: string
+    signedTransaction?: string
+    xdr?: string
+    result?: string
+    signedXDR?: string
+  }
+  return r.signedTxXdr || r.signedTransaction || r.xdr || r.result || r.signedXDR || null
 }
+
 
 import { z } from "zod"
 
@@ -363,7 +461,18 @@ export async function verifyRePinnedCidIntegrity(
 
 export type TrustlineSubmitResult =
   | { signedXdr: string; ok: true; hash: string; attempts: number }
-  | { signedXdr: string; ok: false; error: string; attempts: number; cause?: unknown }
+  | { signedXdr: string; ok: false; error: string; attempts: number; resultCode?: string; cause?: unknown }
+
+/**
+ * Transaction-level Horizon result code (e.g. `tx_too_late`, `tx_bad_seq`) from a
+ * failed `submitTransaction`. The SDK error message alone does not carry it, and
+ * clients need it to decide between rebuild-and-retry and giving up.
+ */
+export function horizonTransactionResultCode(e: unknown): string | undefined {
+  const code = (e as { response?: { data?: { extras?: { result_codes?: { transaction?: unknown } } } } } | undefined)
+    ?.response?.data?.extras?.result_codes?.transaction
+  return typeof code === "string" ? code : undefined
+}
 
 export type TrustlineBatchSubmitOptions = {
   maxRetries?: number
@@ -402,12 +511,22 @@ async function submitTrustlineWithRetry(
 ): Promise<TrustlineSubmitResult> {
   for (let attempt = 1; ; attempt++) {
     try {
+      incSecurityCounter("trustline_submitted")
       const { hash } = await submit(signedXdr)
       return { signedXdr, ok: true, hash, attempts: attempt }
     } catch (e) {
       if (attempt > maxRetries || !isRetryableHorizonError(e)) {
-        return { signedXdr, ok: false, error: e instanceof Error ? e.message : String(e), attempts: attempt, cause: e }
+        incSecurityCounter("trustline_failed")
+        return {
+          signedXdr,
+          ok: false,
+          error: e instanceof Error ? e.message : String(e),
+          attempts: attempt,
+          resultCode: horizonTransactionResultCode(e),
+          cause: e,
+        }
       }
+      incSecurityCounter("trustline_retried")
       const jitterMs = Math.random() * baseDelayMs
       await sleep(baseDelayMs * 2 ** (attempt - 1) + jitterMs)
     }
@@ -433,7 +552,14 @@ export async function submitTrustlineBatch(
         const { hash } = await submit(signedXdr)
         results.push({ signedXdr, ok: true, hash, attempts: 1 })
       } catch (e) {
-        results.push({ signedXdr, ok: false, error: e instanceof Error ? e.message : String(e), attempts: 1, cause: e })
+        results.push({
+          signedXdr,
+          ok: false,
+          error: e instanceof Error ? e.message : String(e),
+          attempts: 1,
+          resultCode: horizonTransactionResultCode(e),
+          cause: e,
+        })
       }
     }
     return results
@@ -444,12 +570,22 @@ export async function submitTrustlineBatch(
   const concurrency = Math.max(1, Math.min(opts.concurrency ?? 3, signedXdrs.length || 1))
 
   const results: TrustlineSubmitResult[] = new Array(signedXdrs.length)
+  const inFlightPromises = new Map<string, Promise<TrustlineSubmitResult>>()
+
   let nextIndex = 0
   async function worker(): Promise<void> {
     for (;;) {
       const i = nextIndex++
       if (i >= signedXdrs.length) return
-      results[i] = await submitTrustlineWithRetry(signedXdrs[i]!, submit, maxRetries, baseDelayMs)
+      const xdr = signedXdrs[i]!
+      const xdrHash = createHash("sha256").update(xdr).digest("hex")
+
+      let p = inFlightPromises.get(xdrHash)
+      if (!p) {
+        p = submitTrustlineWithRetry(xdr, submit, maxRetries, baseDelayMs)
+        inFlightPromises.set(xdrHash, p)
+      }
+      results[i] = await p
     }
   }
   await Promise.all(Array.from({ length: concurrency }, () => worker()))

@@ -7,9 +7,9 @@
  * `app/api`. This test locks that in so a future Edge declaration — or a route
  * that reads server-only env without declaring a runtime — fails loudly.
  *
- * Run: npx tsx --test tests/edge-node-runtime.test.ts
+ * Run: npx vitest run tests/edge-node-runtime.test.ts
  */
-import { describe, it } from "node:test"
+import { describe, it } from "vitest"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"

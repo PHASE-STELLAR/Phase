@@ -34,6 +34,46 @@
 import { getDb } from "@/lib/sqlite-db"
 import { incSecurityCounter } from "@/lib/security-counters"
 
+// ── Spike 557 (phase-181): checkpoint cursors for Horizon SSE full-ingestion ──
+export type HorizonCursorKind = "transactions" | "effects" | "orderbook"
+
+export type HorizonCheckpointCursor = {
+  kind: HorizonCursorKind
+  /** Paging token returned by Horizon; "now" for the live tail. */
+  cursor: string
+  updatedAt: number
+}
+
+export function ensureHorizonCursorTable(): void {
+  const db = getDb()
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS horizon_checkpoint_cursors (
+      kind        TEXT PRIMARY KEY,
+      cursor      TEXT NOT NULL DEFAULT 'now',
+      updated_at  INTEGER NOT NULL
+    )
+  `)
+}
+
+export function getHorizonCursor(kind: HorizonCursorKind): HorizonCheckpointCursor | null {
+  ensureHorizonCursorTable()
+  const db = getDb()
+  const row = db.prepare("SELECT kind, cursor, updated_at FROM horizon_checkpoint_cursors WHERE kind = ?").get(kind) as
+    | { kind: string; cursor: string; updated_at: number }
+    | undefined
+  if (!row) return null
+  return { kind: row.kind as HorizonCursorKind, cursor: row.cursor, updatedAt: row.updated_at }
+}
+
+export function setHorizonCursor(kind: HorizonCursorKind, cursor: string): void {
+  ensureHorizonCursorTable()
+  const db = getDb()
+  db.prepare(
+    "INSERT INTO horizon_checkpoint_cursors (kind, cursor, updated_at) VALUES (?, ?, ?) ON CONFLICT(kind) DO UPDATE SET cursor = excluded.cursor, updated_at = excluded.updated_at",
+  ).run(kind, cursor, Date.now())
+}
+// ─────────────────────────────────────────────────────────────────────────────
+
 export const DEFAULT_DISTRIBUTOR_RESERVE_STROOPS = 5_000_000 // 0.5 PHASELQ
 export const DEFAULT_DISTRIBUTOR_FEE_RESERVE_STROOPS = 1_000_000 // 0.1 XLM for fees
 
@@ -67,6 +107,13 @@ function ensureLedgerTable(): void {
   db.exec(
     "CREATE INDEX IF NOT EXISTS idx_distributor_reservations_open ON distributor_reservations (distributor, state)",
   )
+  // Spike 574 (phase-182): pool seed capital is not spendable. The column is
+  // additive and defaults to 0, so a flag-off ledger behaves exactly as before.
+  try {
+    db.exec("ALTER TABLE distributor_ledger ADD COLUMN pool_seed_stroops INTEGER NOT NULL DEFAULT 0")
+  } catch {
+    // column already exists on a migrated database
+  }
 }
 
 export type LedgerRow = {
@@ -74,8 +121,26 @@ export type LedgerRow = {
   balance_stroops: number
   reserve_stroops: number
   fee_reserve_stroops: number
+  /** Seeded into a classic pool; never spendable by refills or settlements. */
+  pool_seed_stroops: number
   version: number
   updated_at: number
+}
+
+/**
+ * Records how much of the distributor's balance is committed as pool seed
+ * capital. Seed capital still shows on-chain, so `availableBalance` must
+ * subtract it or a refill will try to spend the same tokens twice.
+ */
+export function setPoolSeedReserve(distributor: string, seedStroops: string | number): LedgerRow {
+  ensureLedgerTable()
+  const db = getDb()
+  db.prepare(
+    `UPDATE distributor_ledger
+        SET pool_seed_stroops = ?, version = version + 1, updated_at = ?
+      WHERE distributor = ?`,
+  ).run(String(seedStroops), Date.now(), distributor)
+  return readLedger(distributor)!
 }
 
 /** Create the ledger row if absent, and return the current row. */
@@ -135,8 +200,13 @@ export function availableBalance(distributor: string): bigint {
   const row = readLedger(distributor)
   if (!row) return 0n
   const pending = BigInt(pendingReservedStroops(distributor))
+  const seed = BigInt(row.pool_seed_stroops ?? 0)
   const value =
-    BigInt(row.balance_stroops) - BigInt(row.reserve_stroops) - BigInt(row.fee_reserve_stroops) - pending
+    BigInt(row.balance_stroops) -
+    BigInt(row.reserve_stroops) -
+    BigInt(row.fee_reserve_stroops) -
+    seed -
+    pending
   return value > 0n ? value : 0n
 }
 
@@ -212,7 +282,11 @@ export function reserveFunds(input: {
     )
 
     const available =
-      BigInt(row.balance_stroops) - BigInt(row.reserve_stroops) - BigInt(row.fee_reserve_stroops) - pending
+      BigInt(row.balance_stroops) -
+      BigInt(row.reserve_stroops) -
+      BigInt(row.fee_reserve_stroops) -
+      BigInt(row.pool_seed_stroops ?? 0) -
+      pending
     const usable = available > 0n ? available : 0n
 
     if (usable < amount) {
@@ -304,6 +378,7 @@ export function distributorLedgerStats(distributor: string, now: number = Date.n
     balanceStroops: String(row.balance_stroops),
     reserveStroops: String(row.reserve_stroops),
     feeReserveStroops: String(row.fee_reserve_stroops),
+    poolSeedStroops: String(row.pool_seed_stroops ?? 0),
     pendingReservedStroops: String(pending),
     availableStroops: String(availableBalance(distributor)),
     version: row.version,
@@ -322,4 +397,11 @@ export function resetLedgerForTests(distributor?: string): void {
   }
   db.exec("DELETE FROM distributor_reservations;")
   db.exec("DELETE FROM distributor_ledger;")
+}
+
+// ── Spike 672 (flag-gated): drop-inventory hold purpose builder ──
+// Reserve/commit/release flow is unchanged; drops use purpose `drop:<collection_id>` so
+// holds are attributable and releasable on rollback (flag off = no holds created).
+export function dropHoldPurpose(collectionId: number): string {
+  return `drop:${collectionId}`;
 }

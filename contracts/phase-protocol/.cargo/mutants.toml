@@ -1,0 +1,17 @@
+# cargo-mutants: financial and authorization paths that must have 0 surviving mutants.
+# Run: cd contracts/phase-protocol && cargo mutants
+examine_globs = ["src/lib.rs", "src/economy.rs"]
+examine_re = [
+  # fee / split accounting
+  "bps_of", "tip_signal", "settle", "initiate_phase", "vested_yield",
+  # replay guards
+  "is_tip_used", "claim_fan_reward", "create_invoice",
+  # endowments
+  "create_endowment", "fund_endowment_yield", "claim_endowment_yield", "revoke_endowment",
+  "withdraw_endowment_principal", "open_endowment_dispute", "resolve_endowment_dispute",
+  # listing bonds / slashing
+  "post_listing_bond", "challenge_listing_bond", "adjudicate_listing_bond", "release_listing_bond",
+  # SEP-50 operator approvals and transfers
+  "approve", "approve_for_all", "transfer_from", "xfer", "transfer",
+]
+timeout_multiplier = 3.0

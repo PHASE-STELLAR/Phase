@@ -1,3 +1,4 @@
+import { serverLog } from "@/lib/server-logger"
 /**
  * GET /api/jobs/[txHash]
  *
@@ -17,6 +18,10 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { getGenerationJobByTxHash } from "@/lib/generation-job-store"
+import { isFeatureEnabled } from "@/lib/feature-flags"
+import { isContinuationStalled, runForgeContinuation } from "@/lib/forge-webhook-completion"
+import { forgeWebhookContinuationSteps } from "@/lib/forge/webhook-continuation-steps"
+import { isAnalyticsWarehouseEnabled, recordWarehouseEvent } from "@/lib/analytics-warehouse"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -45,6 +50,25 @@ export async function GET(
       )
     }
 
+    // phase-292 (spike 518): a continuation stopped by a serverless timeout is
+    // resumed from its last checkpoint by the next poll. The claim fences out
+    // any run still alive, so this never runs a step twice.
+    const resuming = isFeatureEnabled("phase-292") && isContinuationStalled(job)
+    if (resuming) {
+      void runForgeContinuation(job.id, forgeWebhookContinuationSteps).catch((err) => {
+        serverLog.error("[jobs/txHash] continuation resume failed", err)
+      })
+    }
+
+    if (isAnalyticsWarehouseEnabled(job.payerAddress)) {
+      void recordWarehouseEvent({
+        surface: "forge",
+        stage: "forge_polling",
+        wallet: job.payerAddress ?? null,
+        metadata: { jobId: job.id, txHash: job.txHash, status: job.status },
+      }).catch(() => {})
+    }
+
     return NextResponse.json(
       {
         found: true,
@@ -57,13 +81,20 @@ export async function GET(
           error: job.error,
           createdAt: job.createdAt,
           updatedAt: job.updatedAt,
+          ...(resuming ? { resuming: true } : {}),
         },
       },
-      { status: 200, headers: { "Cache-Control": "no-store" } },
+      {
+        status: 200,
+        headers: {
+          "Cache-Control": "no-store",
+          ...(job.correlationId ? { "x-correlation-id": job.correlationId } : {}),
+        },
+      },
     )
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    console.error("[jobs/txHash] Error reading job store:", msg)
+    serverLog.error("[jobs/txHash] Error reading job store:", msg)
     return NextResponse.json(
       { found: false, error: "Internal error reading job status" },
       { status: 500, headers: { "Cache-Control": "no-store" } },

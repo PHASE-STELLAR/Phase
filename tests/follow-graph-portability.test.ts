@@ -1,11 +1,9 @@
+import { describe, it, vi } from "vitest"
 /**
  * phase-95: follow-graph export and import portability — tests
- * Run: npx tsx tests/follow-graph-portability.test.ts
+ * Run: npx vitest run tests/follow-graph-portability.test.ts
  */
 import assert from "node:assert/strict"
-
-process.env.NEXT_PUBLIC_FEATURE_PHASE_95 = "1"
-process.env.FEATURE_PHASE_95 = "1"
 
 import {
   FollowGraphPortabilityError,
@@ -14,6 +12,11 @@ import {
   parseFollowGraphImport,
   auditFollowGraphPortabilityWiring,
 } from "@/lib/env-validation"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_95 = "1"
+  process.env.FEATURE_PHASE_95 = "1"
+})
 
 const WALLET_A = "GA" + "A".repeat(54)
 const WALLET_B = "GB" + "B".repeat(53) + "A"
@@ -84,17 +87,11 @@ async function testAuditWiring() {
   console.log("✓ diagnose-env wiring audit passes")
 }
 
-async function run() {
-  await testExportRoundTrip()
-  await testChecksumTamperDetected()
-  await testWalletMismatchDetected()
-  await testDeterministicChecksum()
-  await testFlagDisabledBlocks()
-  await testAuditWiring()
-  console.log("\nAll follow-graph-portability (phase-95) tests passed.")
-}
-
-run().catch((e) => {
-  console.error(e)
-  process.exit(1)
+describe("follow-graph-portability", () => {
+  it("export round trip", testExportRoundTrip)
+  it("checksum tamper detected", testChecksumTamperDetected)
+  it("wallet mismatch detected", testWalletMismatchDetected)
+  it("deterministic checksum", testDeterministicChecksum)
+  it("flag disabled blocks", testFlagDisabledBlocks)
+  it("audit wiring", testAuditWiring)
 })

@@ -1,0 +1,4 @@
+# cargo-mutants: validator threshold, replay protection and admin authorization.
+# Run: cd contracts/proof-relay && cargo mutants
+examine_globs = ["src/lib.rs"]
+timeout_multiplier = 3.0

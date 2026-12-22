@@ -21,3 +21,17 @@ debug-assertions = false
 panic = "abort"
 codegen-units = 1
 lto = true
+
+[package.metadata.phase_cadence]
+sep = "SEP-0047"
+contract_name = "PHASE Mock Token"
+contract_version = "0.1.0"
+wasm_target = "wasm32-unknown-unknown"
+soroban_sdk_major = 22
+soroban_abi_version = 22000
+stellar_cli_version = "23.0.0"
+protocol_version = 22
+interface = "contractspecv0"
+role = "test-token"
+repository = "https://github.com/PHASE-STELLAR/Phase"
+

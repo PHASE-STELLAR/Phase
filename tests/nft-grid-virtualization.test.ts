@@ -1,11 +1,12 @@
 /**
  * Module #57 (Issue #79) — NFT grid virtualization windowing math.
- * Run: npx tsx tests/nft-grid-virtualization.test.ts
+ * Run: npx vitest run tests/nft-grid-virtualization.test.ts
  */
-import { describe, it } from "node:test"
+import { describe, it } from "vitest"
 import * as assert from "node:assert/strict"
 
 import {
+  isPhase235Enabled,
   computeGridWindow,
   computeColumnCount,
   clampScrollTop,
