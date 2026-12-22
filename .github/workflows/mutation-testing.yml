@@ -1,0 +1,47 @@
+name: Contract mutation testing
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      crate:
+        description: "Crate to mutate (blank = all)"
+        required: false
+        default: ""
+
+permissions: {}
+
+jobs:
+  mutants:
+    name: cargo-mutants (${{ matrix.crate }})
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.crate == '' || github.event.inputs.crate == matrix.crate
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [phase-protocol, mock-token, explorer-metadata, proof-relay]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1482605baf623e32c63c0a08c08fd64b7a72dd25 # stable
+      - name: Cache cargo registry and build artifacts
+        uses: Swatinem/rust-cache@82a92a6e3c910e37d733b60908f8b9847b1d4f20 # v2.7.0
+        with:
+          workspaces: contracts/${{ matrix.crate }}
+      - name: Install cargo-mutants
+        run: cargo install cargo-mutants --locked --version 27.1.0
+      - name: Run mutation tests (fails if any mutant survives)
+        working-directory: contracts/${{ matrix.crate }}
+        run: cargo mutants --no-shuffle --in-place --output "$RUNNER_TEMP"
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-${{ matrix.crate }}
+          path: ${{ runner.temp }}/mutants.out
+          if-no-files-found: ignore

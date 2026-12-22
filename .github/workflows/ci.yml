@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - '**'
   workflow_dispatch:
 
 permissions: {}
@@ -17,10 +18,12 @@ jobs:
       contents: read
     strategy:
       matrix:
-        crate: [mock-token, phase-protocol]
+        crate: [mock-token, phase-protocol, explorer-metadata, proof-relay, token-bound-vault, zk-auction]
     steps:
       - name: Checkout repository
         uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+        with:
+          fetch-depth: 0
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@1482605baf623e32c63c0a08c08fd64b7a72dd25 # stable
         with:
@@ -35,6 +38,88 @@ jobs:
       - name: Compile release WASM
         working-directory: contracts/${{ matrix.crate }}
         run: cargo build --target wasm32-unknown-unknown --release
+      - name: Install Stellar CLI for ABI inspection
+        if: github.event_name == 'pull_request' && contains(fromJSON('["mock-token","phase-protocol","explorer-metadata","proof-relay"]'), matrix.crate)
+        run: cargo install --locked stellar-cli --version 23.0.0
+      - name: Reject unreviewed contract ABI changes
+        if: github.event_name == 'pull_request' && contains(fromJSON('["mock-token","phase-protocol","explorer-metadata","proof-relay"]'), matrix.crate)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CRATE: ${{ matrix.crate }}
+        run: |
+          set -euo pipefail
+          case "$CRATE" in
+            mock-token) wasm_name="mock_token.wasm" ;;
+            phase-protocol) wasm_name="phase_protocol.wasm" ;;
+            explorer-metadata) wasm_name="phase_explorer_metadata.wasm" ;;
+            proof-relay) wasm_name="phase_proof_relay.wasm" ;;
+            *) echo "Unsupported ABI crate: $CRATE" >&2; exit 1 ;;
+          esac
+          base_dir="$RUNNER_TEMP/phase-abi-base-$CRATE"
+          base_target="$RUNNER_TEMP/phase-abi-target-$CRATE"
+          git worktree add --detach "$base_dir" "$BASE_SHA"
+          CARGO_TARGET_DIR="$base_target" cargo build --manifest-path "$base_dir/contracts/$CRATE/Cargo.toml" --target wasm32-unknown-unknown --release
+          base_wasm="$base_target/wasm32-unknown-unknown/release/$wasm_name"
+          head_wasm="contracts/$CRATE/target/wasm32-unknown-unknown/release/$wasm_name"
+          test -s "$base_wasm"
+          test -s "$head_wasm"
+          stellar contract inspect --wasm "$base_wasm" --output xdr-base64 > "$RUNNER_TEMP/$CRATE-base-abi.xdr"
+          stellar contract inspect --wasm "$head_wasm" --output xdr-base64 > "$RUNNER_TEMP/$CRATE-head-abi.xdr"
+          if ! cmp -s "$RUNNER_TEMP/$CRATE-base-abi.xdr" "$RUNNER_TEMP/$CRATE-head-abi.xdr"; then
+            echo "::error::Contract ABI changed for $CRATE. Review the interface diff and update the approved baseline intentionally."
+            diff -u "$RUNNER_TEMP/$CRATE-base-abi.xdr" "$RUNNER_TEMP/$CRATE-head-abi.xdr" || true
+            exit 1
+          fi
+          git worktree remove --force "$base_dir"
+      - name: Verify contract metadata custom section
+        if: github.event_name == 'pull_request' && contains(fromJSON('["mock-token","phase-protocol","explorer-metadata","proof-relay"]'), matrix.crate)
+        env:
+          CRATE: ${{ matrix.crate }}
+        run: |
+          set -euo pipefail
+          case "$CRATE" in
+            mock-token) wasm="contracts/mock-token/target/wasm32-unknown-unknown/release/mock_token.wasm"; name="PHASE Mock Token"; role="test-token" ;;
+            phase-protocol) wasm="contracts/phase-protocol/target/wasm32-unknown-unknown/release/phase_protocol.wasm"; name="PHASE Protocol"; role="protocol" ;;
+            explorer-metadata) wasm="contracts/explorer-metadata/target/wasm32-unknown-unknown/release/phase_explorer_metadata.wasm"; name="PHASE Explorer Metadata"; role="explorer-metadata" ;;
+            proof-relay) wasm="contracts/proof-relay/target/wasm32-unknown-unknown/release/phase_proof_relay.wasm"; name="PHASE Proof Relay"; role="proof-relay" ;;
+            *) exit 1 ;;
+          esac
+          meta="$RUNNER_TEMP/$CRATE-contract-meta.txt"
+          stellar contract info meta --wasm "$wasm" | tee "$meta"
+          grep -F "sep: 47" "$meta"
+          grep -F "name: $name" "$meta"
+          grep -F "version: 0.1.0" "$meta"
+          grep -F "interface: contractspecv0" "$meta"
+          grep -F "role: $role" "$meta"
+          grep -F "protocol_version: 22" "$meta"
+          grep -F "repository: https://github.com/PHASE-STELLAR/Phase" "$meta"
+      - name: Install wasm-opt
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes binaryen
+      - name: Optimize WASM and enforce upload budget
+        working-directory: contracts/${{ matrix.crate }}
+        env:
+          WASM_BUDGET_BYTES: "65536"
+        run: |
+          set -euo pipefail
+          wasm_dir="target/wasm32-unknown-unknown/release"
+          shopt -s nullglob
+          wasm_files=("$wasm_dir"/*.wasm)
+          if [ "${#wasm_files[@]}" -eq 0 ]; then
+            echo "No release WASM found in $wasm_dir" >&2
+            exit 1
+          fi
+          for wasm in "${wasm_files[@]}"; do
+            optimized="${wasm%.wasm}.optimized.wasm"
+            wasm-opt -Oz --keep-custom-section=contractspecv0 --keep-custom-section=contractmetav0 --keep-custom-section=contractenvmetav0 "$wasm" -o "$optimized"
+            size=$(stat -c '%s' "$optimized")
+            echo "$(basename "$wasm"): $size bytes (budget: $WASM_BUDGET_BYTES)"
+            if [ "$size" -gt "$WASM_BUDGET_BYTES" ]; then
+              echo "::error file=$wasm::Optimized WASM exceeds the $WASM_BUDGET_BYTES-byte budget"
+              exit 1
+            fi
+          done
 
   web:
     name: Next.js build & lint
@@ -58,7 +143,6 @@ jobs:
       - name: Verify edge entries bundle and boot without Node-only APIs
         run: npm run edge:check
       - name: Lint
-        continue-on-error: true
         run: npm run lint
       - name: Type check
         run: npm run typecheck

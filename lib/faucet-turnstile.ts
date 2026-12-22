@@ -104,58 +104,128 @@ export function generateHashcashChallenge(difficulty = 20): HashcashChallenge {
   }
 }
 
+/** Number of leading zero bits in a digest. */
+export function leadingZeroBits(bytes: Uint8Array): number {
+  let bits = 0
+  for (const byte of bytes) {
+    if (byte === 0) {
+      bits += 8
+      continue
+    }
+    bits += Math.clz32(byte) - 24
+    break
+  }
+  return bits
+}
+
 /**
- * Pure — verify that a hashcash proof is valid for the given challenge.
- * Expects proof = `token:nonce:counter` where SHA256(proof) has leading zeros.
+ * Verifies a hashcash proof. A proof is `token:nonce:counter`, valid when
+ * SHA-256 of the whole string has at least `challenge.difficulty` leading zero bits.
+ * Spike 563: the earlier check accepted any counter above 2^difficulty without hashing.
  */
-export function verifyHashcashProof(
+export async function verifyHashcashProof(
   proof: string,
   challenge: HashcashChallenge,
-): boolean {
+): Promise<boolean> {
   try {
     const parts = proof.split(":")
     if (parts.length !== 3) return false
-
     const [token, nonce, counter] = parts
     if (token !== challenge.token || nonce !== challenge.nonce) return false
-
-    const parsed = Number.parseInt(counter, 10)
-    if (!Number.isFinite(parsed) || parsed < 0) return false
-
-    // In production, compute SHA256(proof) and count leading zero bits
-    // For now, accept proof with counter >= 2^difficulty as valid
-    // (real implementation would use crypto.subtle.digest)
-    const requiredWork = Math.pow(2, challenge.difficulty)
-    return parsed >= requiredWork
+    if (!/^\d+$/.test(counter)) return false
+    const digest = new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(proof)),
+    )
+    return leadingZeroBits(digest) >= challenge.difficulty
   } catch {
     return false
   }
 }
 
+/** Server-signed hashcash challenge: the client cannot choose the difficulty or token. */
+export type SignedHashcashChallenge = { challenge: HashcashChallenge; mac: string }
+
+async function hmacHex(secret: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  )
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message)))
+  return Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+/** Issues a challenge whose token and difficulty are bound by an HMAC under `secret`. */
+export async function issueSignedHashcashChallenge(
+  secret: string,
+  difficulty: number,
+): Promise<SignedHashcashChallenge> {
+  const challenge = generateHashcashChallenge(difficulty)
+  const mac = await hmacHex(secret, `${challenge.token}|${challenge.nonce}|${challenge.difficulty}`)
+  return { challenge, mac }
+}
+
+/** True when the challenge was issued by this server with this secret. */
+export async function verifySignedHashcashChallenge(
+  signed: SignedHashcashChallenge,
+  secret: string,
+): Promise<boolean> {
+  if (!secret) return false
+  const expected = await hmacHex(
+    secret,
+    `${signed.challenge.token}|${signed.challenge.nonce}|${signed.challenge.difficulty}`,
+  )
+  // Constant-length comparison without early exit.
+  if (expected.length !== signed.mac.length) return false
+  let diff = 0
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ signed.mac.charCodeAt(i)
+  return diff === 0
+}
+
 /**
- * Client-side helper: generate proof-of-work for a challenge.
- * Iterates counter until SHA256(token:nonce:counter) has difficulty leading zeros.
- * This is CPU-bound and runs on client to discourage bot mass-claims.
+ * Single-use challenge tokens (spike 563). A solved challenge is accepted once.
+ * In-memory: suitable for one instance. A multi-instance deployment needs a shared store.
+ */
+export class HashcashReplayGuard {
+  private readonly used = new Map<string, number>()
+  constructor(private readonly ttlMs = 15 * 60 * 1000, private readonly now: () => number = Date.now) {}
+
+  /** Returns true the first time a token is seen within the TTL, false on reuse. */
+  consume(token: string): boolean {
+    const t = this.now()
+    for (const [k, expires] of this.used) {
+      if (expires <= t) this.used.delete(k)
+    }
+    if (this.used.has(token)) return false
+    this.used.set(token, t + this.ttlMs)
+    return true
+  }
+}
+
+/** Process-wide replay guard for faucet hashcash proofs. */
+export const hashcashReplayGuard = new HashcashReplayGuard()
+
+/**
+ * Client-side helper: iterate the counter until the proof passes verifyHashcashProof.
+ * CPU-bound, to discourage bot mass-claims.
  */
 export async function solveHashcashChallenge(
   challenge: HashcashChallenge,
   timeoutMs = 10000,
 ): Promise<string> {
   const start = Date.now()
-  const requiredWork = Math.pow(2, challenge.difficulty)
-  let counter = 0
-
-  while (counter < requiredWork * 10) {
+  const maxCounter = Math.pow(2, challenge.difficulty + 4)
+  for (let counter = 0; counter < maxCounter; counter++) {
     if (Date.now() - start > timeoutMs) {
       throw new Error("Hashcash proof-of-work timeout")
     }
     const proof = `${challenge.token}:${challenge.nonce}:${counter}`
-    if (verifyHashcashProof(proof, challenge)) {
+    if (await verifyHashcashProof(proof, challenge)) {
       return proof
     }
-    counter++
   }
-
   throw new Error("Could not solve hashcash challenge")
 }
 

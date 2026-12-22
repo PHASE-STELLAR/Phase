@@ -6,9 +6,9 @@
  * - A tampered snapshot is rejected
  * - Boundaries are consistently inclusive at start, exclusive at end
  *
- * Run: npx tsx tests/quest-snapshot-integrity.test.ts
+ * Run: npx vitest run tests/quest-snapshot-integrity.test.ts
  */
-import { describe, it, before, after } from "node:test"
+import { describe, it, beforeAll, afterAll } from "vitest"
 import * as assert from "node:assert/strict"
 import {
   QuestClaimError,
@@ -21,10 +21,10 @@ import {
 } from "@/lib/quest-snapshot"
 
 describe("Issue #733: Quest expiry windows and snapshot integrity", () => {
-  before(() => {
+  beforeAll(() => {
     process.env.FEATURE_PHASE_275 = "1"
   })
-  after(() => {
+  afterAll(() => {
     process.env.FEATURE_PHASE_275 = ""
   })
 

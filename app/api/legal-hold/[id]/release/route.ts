@@ -4,6 +4,7 @@ import {
   releaseLegalHold,
   LegalHoldError,
 } from "@/lib/legal-hold";
+import { authorizeAdminRequest } from "@/lib/admin-key";
 
 export const dynamic = "force-dynamic";
 
@@ -18,10 +19,9 @@ export async function POST(
     );
   }
 
-  const adminKey = process.env.PHASE_ADMIN_KEY?.trim();
-  const provided = request.headers.get("x-admin-key")?.trim();
-  if (adminKey && provided !== adminKey) {
-    return NextResponse.json({ error: "Unauthorized: admin key required to release legal holds" }, { status: 401 });
+  const auth = authorizeAdminRequest(request);
+  if (auth.status !== "ok") {
+    return NextResponse.json({ error: "Unauthorized: admin key required to release legal holds" }, { status: auth.status === "unconfigured" ? 503 : 401 });
   }
 
   const { id } = await params;

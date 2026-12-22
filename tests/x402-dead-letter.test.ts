@@ -1,16 +1,9 @@
 /**
  * Module #44 (Issue #68) — x402 malformed-invoice dead-letter quarantine.
- * Run: npx tsx tests/x402-dead-letter.test.ts
+ * Run: npx vitest run tests/x402-dead-letter.test.ts
  */
-import { describe, it } from "node:test"
+import { describe, it } from "vitest"
 import * as assert from "node:assert/strict"
-import os from "node:os"
-import path from "node:path"
-
-process.env.PHASE_SERVER_DATA_DIR = path.join(
-  os.tmpdir(),
-  `phase-x402dl-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-)
 
 import {
   X402InvoiceSchema,

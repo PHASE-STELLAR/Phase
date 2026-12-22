@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
+import { authorizeCronRequest, guardCronExecution } from "@/lib/ops/cron-auth"
 import { Keypair, StrKey } from "@stellar/stellar-sdk"
 import { fetchDistributorBalance, distributorNeedsTopup } from "@/lib/distributor-topup"
 import { sendWebhookAlert, WebhookAlertType } from "@/lib/webhook-alerts"
 import { executeDistributorRefill } from "@/lib/distributor-refill"
-import { isRestoreInProgress } from "@/lib/backup-snapshot"
-import { isCronBlockedInPreview, previewTrustsVercelCronHeader } from "@/lib/preview-isolation"
-import { incSecurityCounter } from "@/lib/security-counters"
 import { getDistributorHealthStatus, recordHealthCheck } from "@/lib/distributor-health-store"
 import { evaluateFeatureFlag, refreshFeatureFlagOpsCache } from "@/lib/feature-flags"
 import { readJsonFile } from "@/lib/json-store"
@@ -39,34 +37,6 @@ const ISSUER_PHASELQ_ALERT_THRESHOLD = 10_000_000_000n // 1000 PHASELQ
 const ISSUER_XLM_ALERT_THRESHOLD = 100 // 100 XLM
 const AUTO_REFILL_AMOUNT_STROOPS = 5_000_000_000n // 500 PHASELQ
 
-function validateCronAuth(req: NextRequest): boolean {
-  const authHeader = req.headers.get("authorization")
-  const cronSecret = process.env.CRON_SECRET?.trim()
-  
-  // In development, allow unauthenticated access
-  if (process.env.NODE_ENV === "development" && !cronSecret) {
-    return true
-  }
-  
-  // Vercel Cron sends this header
-  const vercelCronHeader = req.headers.get("x-vercel-cron")
-  if (vercelCronHeader && previewTrustsVercelCronHeader()) {
-    return true
-  }
-  
-  if (!cronSecret) {
-    console.warn("[cron/faucet-health] CRON_SECRET not configured")
-    return false
-  }
-  
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return false
-  }
-  
-  const token = authHeader.substring(7)
-  return token === cronSecret
-}
-
 function faucetUsesDistributorTransfer(): boolean {
   const s = process.env.FAUCET_DISTRIBUTOR_SECRET_KEY?.trim()
   return Boolean(s && s.length >= 20)
@@ -83,26 +53,11 @@ async function checkIssuerBalance(issuerAddress: string, tokenContractId: string
 }
 
 export async function GET(req: NextRequest) {
-  if (!validateCronAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid cron secret required" },
-      { status: 401 }
-    )
-  }
+  const unauthorized = authorizeCronRequest(req)
+  if (unauthorized) return unauthorized
 
-  // phase-173: previews do not run scheduled refills against the shared issuer.
-  if (isCronBlockedInPreview()) {
-    incSecurityCounter("preview_cron_blocked")
-    return NextResponse.json({ ok: true, skipped: "preview_cron_disabled" })
-  }
-
-  // phase-171: a refill mid-restore would act on half-restored distributor state.
-  if (await isRestoreInProgress()) {
-    return NextResponse.json(
-      { error: "Restore in progress" },
-      { status: 503, headers: { "Retry-After": "60" } },
-    )
-  }
+  const fenced = await guardCronExecution()
+  if (fenced) return fenced
 
   // Only run health checks in transfer mode
   if (!faucetUsesDistributorTransfer()) {

@@ -2,6 +2,7 @@
  * phase-host-error unit tests
  * Tests error code parsing, secret redaction, and humanized error messages.
  */
+import { describe, it } from "vitest"
 import * as assert from "node:assert/strict"
 import {
   parsePhaseContractErrorCode,
@@ -29,8 +30,6 @@ const MOCK_ERROR_LINES = [
 const UNKNOWN_TEMPLATE = "Unknown contract error: {code}"
 
 function runTests() {
-  console.log("Running phase-host-error tests...")
-
   // 1. parsePhaseContractErrorCode parsing formats
   assert.equal(parsePhaseContractErrorCode("HostError: Error(Contract, #13)"), 13)
   assert.equal(parsePhaseContractErrorCode("Simulation failed: Contract, #5 occurred"), 5)
@@ -71,8 +70,8 @@ function runTests() {
     humanizePhaseHostErrorMessage("Regular unrelated error", MOCK_ERROR_LINES, UNKNOWN_TEMPLATE),
     null,
   )
-
-  console.log("✅ All phase-host-error tests passed.")
 }
 
-runTests()
+describe("phase-host-error", () => {
+  it("parses, redacts and humanizes contract host errors", runTests)
+})

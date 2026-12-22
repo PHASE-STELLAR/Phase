@@ -1,14 +1,9 @@
+import { describe, it, vi } from "vitest"
 /**
  * phase-92: push notifications for replies and mentions — tests
- * Run: npx tsx tests/push-notifications.test.ts
+ * Run: npx vitest run tests/push-notifications.test.ts
  */
 import assert from "node:assert/strict"
-import os from "node:os"
-import path from "node:path"
-
-process.env.NEXT_PUBLIC_FEATURE_PHASE_92 = "1"
-process.env.FEATURE_PHASE_92 = "1"
-process.env.PHASE_SERVER_DATA_DIR = path.join(os.tmpdir(), `phase-test-${Date.now()}-${Math.random().toString(36).slice(2)}`)
 
 import {
   PushNotificationError,
@@ -19,6 +14,11 @@ import {
   subscribeToPush,
   unsubscribeFromPush,
 } from "@/lib/push-notifications"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_92 = "1"
+  process.env.FEATURE_PHASE_92 = "1"
+})
 
 const WALLET_A = "GA" + "A".repeat(54)
 const WALLET_B = "GB" + "B".repeat(53) + "A"
@@ -128,20 +128,14 @@ async function testBurstDedupe() {
   console.log("✓ burst dispatch produces one notification per event (phase-252)")
 }
 
-async function run() {
-  await testFlagEnabled()
-  await testSubscribeAndList()
-  await testDedupeByEndpoint()
-  await testUnsubscribe()
-  await testUnsubscribeNotFound()
-  await testExtractMentions()
-  await testExtractMentionsNoDuplicates()
-  await testFlagDisabledBlocksSubscribe()
-  await testBurstDedupe()
-  console.log("\nAll push-notifications (phase-92 + phase-252) tests passed.")
-}
-
-run().catch((e) => {
-  console.error(e)
-  process.exit(1)
+describe("push-notifications", () => {
+  it("flag enabled", testFlagEnabled)
+  it("subscribe and list", testSubscribeAndList)
+  it("dedupe by endpoint", testDedupeByEndpoint)
+  it("unsubscribe", testUnsubscribe)
+  it("unsubscribe not found", testUnsubscribeNotFound)
+  it("extract mentions", testExtractMentions)
+  it("extract mentions no duplicates", testExtractMentionsNoDuplicates)
+  it("flag disabled blocks subscribe", testFlagDisabledBlocksSubscribe)
+  it("burst dedupe", testBurstDedupe)
 })

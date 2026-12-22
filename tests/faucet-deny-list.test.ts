@@ -1,16 +1,9 @@
 /**
  * Module #56 (Issue #78) — Faucet deny-list with on-chain governance veto.
- * Run: npx tsx tests/faucet-deny-list.test.ts
+ * Run: npx vitest run tests/faucet-deny-list.test.ts
  */
-import { describe, it, beforeEach } from "node:test"
+import { describe, it, beforeEach } from "vitest"
 import * as assert from "node:assert/strict"
-import os from "node:os"
-import path from "node:path"
-
-process.env.PHASE_SERVER_DATA_DIR = path.join(
-  os.tmpdir(),
-  `phase-denylist-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-)
 
 const base32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 function makeG(seed: number): string {

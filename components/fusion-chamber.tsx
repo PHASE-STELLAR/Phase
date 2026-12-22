@@ -18,8 +18,9 @@ import { LiquidityFaucetControl } from "@/components/liquidity-faucet-control"
 import { TokenIcon } from "@/components/token-icon"
 import { useWallet } from "@/components/wallet-provider"
 import { fetchArtistAlias } from "@/lib/artist-profile-client"
-import { humanizePhaseHostErrorMessage } from "@/lib/phase-host-error"
-import { pickCopy } from "@/lib/phase-copy"
+import { humanizePhaseError } from "@/lib/phase-error-presentation"
+import { fillCopy, pickCopy, pickSigningCopy } from "@/lib/phase-copy"
+import { walletSignAndSubmitSoroban } from "@/lib/wallet-sign-submit"
 import { cn } from "@/lib/utils"
 import { GatewayHealthDashboard } from "@/components/gateway-health-dashboard"
 import { QrScannerModal } from "@/components/qr-scanner-modal"
@@ -754,7 +755,7 @@ export function FusionChamber() {
       if (isPhaseInsufficientBalanceError(msg)) {
         const ch = pickCopy(lang).chamber
         const friendly =
-          humanizePhaseHostErrorMessage(msg, ch.phaseHostContractErrors, ch.phaseHostContractUnknown) ||
+          humanizePhaseError(msg, ch.phaseHostContractErrors, ch.phaseHostContractUnknown, lang) ||
           ch.phaseHostContractErrors[2] ||
           msg
         const neededLiq = stroopsToLiqDisplay(effectivePriceStroops)
@@ -774,7 +775,7 @@ export function FusionChamber() {
       }
       {
         const ch = pickCopy(lang).chamber
-        const friendly = humanizePhaseHostErrorMessage(msg, ch.phaseHostContractErrors, ch.phaseHostContractUnknown)
+        const friendly = humanizePhaseError(msg, ch.phaseHostContractErrors, ch.phaseHostContractUnknown, lang)
         appendLog(`${logs.runtimeFaultPrefix} ${friendly ?? msg}`)
       }
     },
@@ -853,6 +854,38 @@ export function FusionChamber() {
           }
         }
       }
+      // phase-294 (spike 520): one sign → send → poll path. A settle whose
+      // outcome is unknown is reported as pending with the time after which a
+      // retry is safe, so the user is never invited to pay twice.
+      if (isFeatureEnabled("phase-294")) {
+        setMintingArtifact(true)
+        appendLog(logs.mintingNft)
+        const outcome = await walletSignAndSubmitSoroban(txEnvelope, signerAddress)
+        if (outcome.status === "pending") {
+          throw new Error(
+            fillCopy(pickSigningCopy(lang, "pending"), {
+              time: new Date(outcome.safeToRetryAt).toLocaleTimeString(lang === "es" ? "es" : "en"),
+            }),
+          )
+        }
+        if (outcome.status === "failed") {
+          if (outcome.code === "contract_error" || outcome.code === "tx_failed") {
+            const ch = pickCopy(lang).chamber
+            const friendly = humanizePhaseError(outcome.detail ?? "", ch.phaseHostContractErrors, ch.phaseHostContractUnknown, lang)
+            if (friendly) throw new Error(friendly)
+          }
+          throw new Error(fillCopy(pickSigningCopy(lang, outcome.code), { code: outcome.contractErrorCode ?? "?" }))
+        }
+        appendLog(`${logs.tracePrefix} Transaction sent, hash: ${outcome.hash.slice(0, 16)}...`)
+        appendLog(logs.decrypting)
+        await new Promise((r) => setTimeout(r, 1100))
+        appendLog(logs.x402Ok)
+        await refreshStatus()
+        setMintingArtifact(false)
+        appendLog(logs.forgedOnSettle)
+        return
+      }
+
       const signResult = await signTransaction(txEnvelope, {
 
         networkPassphrase: NETWORK_PASSPHRASE,
@@ -874,10 +907,11 @@ export function FusionChamber() {
       } catch (txErr) {
         const txMsg = txErr instanceof Error ? txErr.message : String(txErr)
         const ch = pickCopy(lang).chamber
-        const friendly = humanizePhaseHostErrorMessage(
+        const friendly = humanizePhaseError(
           txMsg,
           ch.phaseHostContractErrors,
           ch.phaseHostContractUnknown,
+          lang,
         )
         if (isPhaseInsufficientBalanceError(txMsg)) {
           throw new Error(friendly ?? ch.phaseHostContractErrors[2] ?? txMsg)
@@ -1021,7 +1055,7 @@ export function FusionChamber() {
 
   const normalizeToastError = useCallback(
     (msg: string) => {
-      const h = humanizePhaseHostErrorMessage(msg, ch.phaseHostContractErrors, ch.phaseHostContractUnknown)
+      const h = humanizePhaseError(msg, ch.phaseHostContractErrors, ch.phaseHostContractUnknown, lang)
       if (h) return h
       return isPhaseUnauthorizedError(msg) ? ch.biometricTrustGateClosed : msg
     },
@@ -1087,9 +1121,13 @@ export function FusionChamber() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ walletAddress: address }),
       })
-      const data = (await res.json().catch(() => ({}))) as { error?: string; amount?: string }
+      const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string; amount?: string }
       if (!res.ok) {
-        const msg = data.error || `HTTP ${res.status}`
+        const destinationCopy = pickCopy(lang).classicDestination
+        const msg =
+          (data.code && data.code in destinationCopy
+            ? destinationCopy[data.code as keyof typeof destinationCopy]
+            : data.error) || `HTTP ${res.status}`
         appendLog(`${ch.logs.faucetFailPrefix} ${msg}`)
         toast.error(normalizeToastError(msg))
         await refreshClassicStatus()

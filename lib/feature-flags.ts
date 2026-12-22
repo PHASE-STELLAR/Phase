@@ -72,6 +72,10 @@ import { incSecurityCounter } from "@/lib/security-counters"
  *   mainnet cutover acknowledgement (spike 640 / issue #502)
  * - phase-164: self-attested age bands with 18+/21+ campaign gating (spike 637 / issue #499)
  * - phase-165: signed creator licensing attestation on world creation (spike 639 / issue #501)
+ * - phase-213: client RUM collector + CI web-vitals budget gate (hashed sessions only)
+ * - phase-214: transport error taxonomy + Retry-After parsing + bounded backoff
+ * - phase-215: signed webhook events, SSRF fence, redelivery UI, circuit breakers
+ * - phase-216: age gate on viewer/claim paths + license revocation cascade
  * - phase-166: QR code flows for receive, offer-claim and referral share with camera scan (spike 622 / issue #485)
  * - phase-167: WalletConnect v2 mobile session resilience with reconnect and chain-switch (spike 623 / issue #486)
  * - phase-168: xBull full support with sign, trustline and Freighter-difference matrix (spike 624 / issue #487)
@@ -90,6 +94,14 @@ import { incSecurityCounter } from "@/lib/security-counters"
  * - phase-171: backup and disaster-recovery snapshots for sidecars, SQLite and the secrets map (spike 605 / issue #469)
  * - phase-172: SQLite to Postgres migration rehearsal with dual-write, parity and rollback (spike 604 / issue #468)
  * - phase-173: Vercel preview-environment isolation for data roots, secrets, contracts and cron (spike 603 / issue #467)
+ * - phase-209: Soroban RPC batch transport with per-call error isolation, shared cache interface and closed hit/miss/batch counters (issue #517 follow-up)
+ * - phase-210: batched owner reads wired into explore/market/collection surfaces, index pushdown and sidecar mget (issue #518 follow-up)
+ * - phase-211: server-runtime logging routed through emitLog, waitUntil flush on freeze, closed counter export and leak test (issue #470 follow-up)
+ * - phase-212: Postgres driver behind PHASE_DATABASE_URL, async-safe CAS re-plumbing, real-Postgres parity and pool-storm test (issue #468 follow-up)
+ * - phase-201: cross-world lore consistency auditor with curator review queue (issue #617)
+ * - phase-202: read-only MCP server with SEP-10 bearer sessions (issue #618)
+ * - phase-204: legal-hold preservation honored by erasure and retention (issue #620)
+ * - phase-206: redacted, grant-gated audit export (issue #622)
  * - phase-226: Horizon wallet-history timeline on the dashboard: settle/forge correlation, stale-on-error cache, isolated Horizon bulkhead partition, closed counters (issue #650)
  * - phase-228: per-PR Soroban contract deploy, preview CI job, branch-DB seeding and env collision guard (issue #655)
  * - phase-178: leaderboard integrity with anti-farm scoring, time decay and sybil discount (spike 616 / issue #479)
@@ -98,6 +110,10 @@ import { incSecurityCounter } from "@/lib/security-counters"
  * - phase-181: anomaly detection on volume, counters and balances with webhook alert routing (spike 619 / issue #482)
  * - phase-182: liquidity pools — classic PHASELQ/XLM pool + Soroswap router adapter, quotes,
  *   deposits/withdrawals, and pool-aware wash screening (spike 574 / issue #438)
+ * - phase-220: Stellar Expert deep links + read-only tx/asset enrichment with timeout
+ *   and graceful fallback (spike 648 / issue #642)
+ * - phase-221: Albedo sunset — call-site registry, parity-freeze (pinned 0.12.0)
+ *   and retired fail-closed signing (spike 626 / issue #644)
  * - phase-280: SEP-0001 stellar.toml generation from env at build time with published
  *   document validation and testnet fencing (spike 648 / issue #739)
  * - phase-281: Friendbot testnet bootstrap integration with idempotent per-account request,
@@ -110,9 +126,17 @@ import { incSecurityCounter } from "@/lib/security-counters"
  *   and idempotent outcomes (issue #748)
  * - phase-288: NFT listing and bulk listing integration with atomic transactions
  *   and per-item error handling (issue #749)
+ * - phase-290: chamber decomposition — fusion-chamber.tsx god-component split into terminal/artifact/wizard/gauge/exporter/log/catalog/chrome sub-components + real useChamberSettlement hook with offline settle queue and desync recovery (spike 534 / issue #398)
  * - phase-289: AI pipeline step orchestration with centralized schema validation,
  *   bounded retries and deterministic fallback (issue #750)
- * - phase-295: soulbound, per-token delegation and rental integration (testnet spike)
+ * - phase-291: profile trust bundle — one read of alias, avatar provenance, 2FA state, attestations, SEP-50
+ *   and block status with explicit degrade-vs-deny per source (spike 517 / issue #382)
+ * - phase-292: exactly-once async forge completion — fenced webhook continuation, step checkpoints,
+ *   no double mint after serverless timeout (spike 518 / issue #383)
+ * - phase-293: zero-trust API observability — per-request correlation id, closed-label route outcome
+ *   counters and Retry-After propagation at the edge (spike 519 / issue #384)
+ * - phase-294: unified signing orchestrator — signAndSubmitSoroban with passphrase guard, normalized
+ *   wallet errors and bounded send/poll retries (spike 520 / issue #385)
  * - phase-251: Phase NFT custodian release flow with signed authorization,
  *   atomic SQLite nonce consumption, artifact verification and audit events (issue #702)
  * - phase-248: Inbound deep links with strict same-origin intent schema, 15-minute
@@ -152,8 +176,9 @@ import { incSecurityCounter } from "@/lib/security-counters"
  *   rejection (issue #725)
  * - phase-268: edge runtime hardening — edge-safe helpers and a degraded in-memory
  *   fallback for file-backed stores on edge (issue #726)
+ * - phase-290: wallet resilience + trustline unification + faucet bootstrap (spike 537 / issue #401)
  *
- * phase-182/265/266/267/268/280/281/282/286/287/288/289 are default off. Rollback: unset the env keys and restart.
+ * phase-182/220/221/265/266/267/268/280/281/282/286/287/288/289/290 are default off. Rollback: unset the env keys and restart.
  */
 
 export type PhaseFeatureFlag =
@@ -256,26 +281,39 @@ export type PhaseFeatureFlag =
   | "phase-170"
   | "phase-171"
   | "phase-172"
+  | "phase-213"
+  | "phase-214"
+  | "phase-215"
+  | "phase-216"
   | "phase-173"
   | "phase-178"
   | "phase-179"
   | "phase-180"
   | "phase-181"
   | "phase-182"
+  | "phase-220"
+  | "phase-221"
   | "phase-280"
   | "phase-281"
   | "phase-265"
   | "phase-266"
   | "phase-267"
   | "phase-268"
+  | "phase-290"
   | "phase-282"
   | "phase-262"
   | "phase-263"
   | "phase-264"
+  | "phase-197"
   | "phase-286"
   | "phase-287"
   | "phase-288"
   | "phase-289"
+  | "phase-291"
+  | "phase-292"
+  | "phase-293"
+  | "phase-294"
+  | "phase-290"
   | "phase-224"
   | "phase-225"
   | "phase-228"
@@ -293,6 +331,14 @@ export type PhaseFeatureFlag =
   | "phase-244"
   | "phase-245"
   | "phase-226"
+  | "phase-209"
+  | "phase-210"
+  | "phase-211"
+  | "phase-212"
+  | "phase-201"
+  | "phase-202"
+  | "phase-204"
+  | "phase-206"
   | "phase-232"
   | "phase-233"
   | "phase-234"
@@ -321,6 +367,8 @@ const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
   "phase-180": ["NEXT_PUBLIC_FEATURE_PHASE_180", "FEATURE_PHASE_180"],
   "phase-181": ["NEXT_PUBLIC_FEATURE_PHASE_181", "FEATURE_PHASE_181"],
   "phase-182": ["NEXT_PUBLIC_FEATURE_PHASE_182", "FEATURE_PHASE_182"],
+  "phase-220": ["NEXT_PUBLIC_FEATURE_PHASE_220", "FEATURE_PHASE_220"],
+  "phase-221": ["NEXT_PUBLIC_FEATURE_PHASE_221", "FEATURE_PHASE_221"],
   "phase-66": ["NEXT_PUBLIC_FEATURE_PHASE_66", "FEATURE_PHASE_66"],
   "phase-77": ["NEXT_PUBLIC_FEATURE_PHASE_77", "FEATURE_PHASE_77"],
   "phase-78": ["NEXT_PUBLIC_FEATURE_PHASE_78", "FEATURE_PHASE_78"],
@@ -407,6 +455,10 @@ const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
   "phase-170": ["NEXT_PUBLIC_FEATURE_PHASE_170", "FEATURE_PHASE_170"],
   "phase-171": ["NEXT_PUBLIC_FEATURE_PHASE_171", "FEATURE_PHASE_171"],
   "phase-172": ["NEXT_PUBLIC_FEATURE_PHASE_172", "FEATURE_PHASE_172"],
+  "phase-213": ["NEXT_PUBLIC_FEATURE_PHASE_213", "FEATURE_PHASE_213"],
+  "phase-214": ["NEXT_PUBLIC_FEATURE_PHASE_214", "FEATURE_PHASE_214"],
+  "phase-215": ["NEXT_PUBLIC_FEATURE_PHASE_215", "FEATURE_PHASE_215"],
+  "phase-216": ["NEXT_PUBLIC_FEATURE_PHASE_216", "FEATURE_PHASE_216"],
   "phase-173": ["NEXT_PUBLIC_FEATURE_PHASE_173", "FEATURE_PHASE_173"],
   "phase-280": ["NEXT_PUBLIC_FEATURE_PHASE_280", "FEATURE_PHASE_280"],
   "phase-281": ["NEXT_PUBLIC_FEATURE_PHASE_281", "FEATURE_PHASE_281"],
@@ -415,13 +467,20 @@ const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
   "phase-266": ["NEXT_PUBLIC_FEATURE_PHASE_266", "FEATURE_PHASE_266"],
   "phase-267": ["NEXT_PUBLIC_FEATURE_PHASE_267", "FEATURE_PHASE_267"],
   "phase-268": ["NEXT_PUBLIC_FEATURE_PHASE_268", "FEATURE_PHASE_268"],
+  "phase-290": ["NEXT_PUBLIC_FEATURE_PHASE_290", "FEATURE_PHASE_290"],
   "phase-262": ["NEXT_PUBLIC_FEATURE_PHASE_262", "FEATURE_PHASE_262"],
   "phase-263": ["NEXT_PUBLIC_FEATURE_PHASE_263", "FEATURE_PHASE_263"],
   "phase-264": ["NEXT_PUBLIC_FEATURE_PHASE_264", "FEATURE_PHASE_264"],
+  "phase-197": ["NEXT_PUBLIC_FEATURE_PHASE_197", "FEATURE_PHASE_197"],
   "phase-286": ["NEXT_PUBLIC_FEATURE_PHASE_286", "FEATURE_PHASE_286"],
   "phase-287": ["NEXT_PUBLIC_FEATURE_PHASE_287", "FEATURE_PHASE_287"],
   "phase-288": ["NEXT_PUBLIC_FEATURE_PHASE_288", "FEATURE_PHASE_288"],
   "phase-289": ["NEXT_PUBLIC_FEATURE_PHASE_289", "FEATURE_PHASE_289"],
+  "phase-291": ["NEXT_PUBLIC_FEATURE_PHASE_291", "FEATURE_PHASE_291"],
+  "phase-292": ["NEXT_PUBLIC_FEATURE_PHASE_292", "FEATURE_PHASE_292"],
+  "phase-293": ["NEXT_PUBLIC_FEATURE_PHASE_293", "FEATURE_PHASE_293"],
+  "phase-294": ["NEXT_PUBLIC_FEATURE_PHASE_294", "FEATURE_PHASE_294"],
+  "phase-290": ["NEXT_PUBLIC_FEATURE_PHASE_290", "FEATURE_PHASE_290"],
   "phase-224": ["NEXT_PUBLIC_FEATURE_PHASE_224", "FEATURE_PHASE_224"],
   "phase-225": ["NEXT_PUBLIC_FEATURE_PHASE_225", "FEATURE_PHASE_225"],
   "phase-228": ["NEXT_PUBLIC_FEATURE_PHASE_228", "FEATURE_PHASE_228"],
@@ -440,6 +499,14 @@ const FLAG_ENV_MAP: Record<PhaseFeatureFlag, string[]> = {
   "phase-244": ["NEXT_PUBLIC_FEATURE_PHASE_244", "FEATURE_PHASE_244"],
   "phase-245": ["NEXT_PUBLIC_FEATURE_PHASE_245", "FEATURE_PHASE_245"],
   "phase-226": ["NEXT_PUBLIC_FEATURE_PHASE_226", "FEATURE_PHASE_226"],
+  "phase-209": ["NEXT_PUBLIC_FEATURE_PHASE_209", "FEATURE_PHASE_209"],
+  "phase-210": ["NEXT_PUBLIC_FEATURE_PHASE_210", "FEATURE_PHASE_210"],
+  "phase-211": ["NEXT_PUBLIC_FEATURE_PHASE_211", "FEATURE_PHASE_211"],
+  "phase-212": ["NEXT_PUBLIC_FEATURE_PHASE_212", "FEATURE_PHASE_212"],
+  "phase-201": ["NEXT_PUBLIC_FEATURE_PHASE_201", "FEATURE_PHASE_201"],
+  "phase-202": ["NEXT_PUBLIC_FEATURE_PHASE_202", "FEATURE_PHASE_202"],
+  "phase-204": ["NEXT_PUBLIC_FEATURE_PHASE_204", "FEATURE_PHASE_204"],
+  "phase-206": ["NEXT_PUBLIC_FEATURE_PHASE_206", "FEATURE_PHASE_206"],
   "phase-232": ["NEXT_PUBLIC_FEATURE_PHASE_232", "FEATURE_PHASE_232"],
   "phase-233": ["NEXT_PUBLIC_FEATURE_PHASE_233", "FEATURE_PHASE_233"],
   "phase-234": ["NEXT_PUBLIC_FEATURE_PHASE_234", "FEATURE_PHASE_234"],
@@ -535,6 +602,10 @@ export const ALL_FEATURE_FLAGS: readonly PhaseFeatureFlag[] = [
   "phase-170",
   "phase-171",
   "phase-172",
+  "phase-213",
+  "phase-214",
+  "phase-215",
+  "phase-216",
   "phase-173",
   "phase-174",
   "phase-175",
@@ -545,6 +616,8 @@ export const ALL_FEATURE_FLAGS: readonly PhaseFeatureFlag[] = [
   "phase-180",
   "phase-181",
   "phase-182",
+  "phase-220",
+  "phase-221",
   "phase-280",
   "phase-281",
   "phase-282",
@@ -552,13 +625,20 @@ export const ALL_FEATURE_FLAGS: readonly PhaseFeatureFlag[] = [
   "phase-266",
   "phase-267",
   "phase-268",
+  "phase-290",
   "phase-262",
   "phase-263",
   "phase-264",
+  "phase-197",
   "phase-286",
   "phase-287",
   "phase-288",
   "phase-289",
+  "phase-291",
+  "phase-292",
+  "phase-293",
+  "phase-294",
+  "phase-290",
   "phase-224",
   "phase-225",
   "phase-228",
@@ -577,6 +657,14 @@ export const ALL_FEATURE_FLAGS: readonly PhaseFeatureFlag[] = [
   "phase-244",
   "phase-245",
   "phase-226",
+  "phase-209",
+  "phase-210",
+  "phase-211",
+  "phase-212",
+  "phase-201",
+  "phase-202",
+  "phase-204",
+  "phase-206",
   "phase-232",
   "phase-233",
   "phase-234",
@@ -707,6 +795,10 @@ export function getEnabledFeatureFlags(): PhaseFeatureFlag[] {
     "phase-175",
     "phase-176",
     "phase-177",
+    "phase-213",
+    "phase-214",
+    "phase-215",
+    "phase-216",
     "phase-170",
     "phase-171",
     "phase-172",
@@ -716,6 +808,8 @@ export function getEnabledFeatureFlags(): PhaseFeatureFlag[] {
     "phase-180",
     "phase-181",
     "phase-182",
+    "phase-220",
+    "phase-221",
     "phase-280",
     "phase-281",
     "phase-282",
@@ -723,6 +817,15 @@ export function getEnabledFeatureFlags(): PhaseFeatureFlag[] {
     "phase-266",
     "phase-267",
     "phase-268",
+    "phase-290",
+    "phase-209",
+    "phase-210",
+    "phase-211",
+    "phase-212",
+    "phase-201",
+    "phase-202",
+    "phase-204",
+    "phase-206",
     "phase-227",
     "phase-295",
   ];
@@ -828,6 +931,8 @@ function envFlagState(flag: PhaseFeatureFlag): {
     "phase-180": process.env.NEXT_PUBLIC_FEATURE_PHASE_180,
     "phase-181": process.env.NEXT_PUBLIC_FEATURE_PHASE_181,
     "phase-182": process.env.NEXT_PUBLIC_FEATURE_PHASE_182,
+  "phase-220": process.env.NEXT_PUBLIC_FEATURE_PHASE_220,
+  "phase-221": process.env.NEXT_PUBLIC_FEATURE_PHASE_221,
     "phase-265": process.env.NEXT_PUBLIC_FEATURE_PHASE_265,
     "phase-266": process.env.NEXT_PUBLIC_FEATURE_PHASE_266,
     "phase-267": process.env.NEXT_PUBLIC_FEATURE_PHASE_267,

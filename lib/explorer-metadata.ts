@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { Address, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk"
 import { z } from "zod"
 import { isFeatureEnabled } from "@/lib/feature-flags"
 
@@ -7,9 +8,9 @@ export const EXPLORER_METADATA_STALE_MAX_MS = 300_000
 export const EXPLORER_ADAPTER_TIMEOUT_MS = 3_000
 
 export const ExplorerMetadataSchema = z.object({
-  collectionId: z.number().int().positive(),
-  name: z.string().min(1).max(256),
-  externalUrl: z.string().max(1024),
+  collectionId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  name: z.string().min(1).refine((value) => Buffer.byteLength(value, "utf8") <= 256),
+  externalUrl: z.string().min(1).refine((value) => Buffer.byteLength(value, "utf8") <= 1024),
   verified: z.boolean(),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   fetchedAt: z.number().int().nonnegative(),
@@ -49,28 +50,62 @@ export function clearExplorerMetadataCacheForTests(): void {
   metadataCache.clear()
 }
 
+
+function u32be(value: number): Buffer {
+  const out = Buffer.alloc(4)
+  out.writeUInt32BE(value)
+  return out
+}
+
+function u64be(value: bigint): Buffer {
+  const out = Buffer.alloc(8)
+  out.writeBigUInt64BE(value)
+  return out
+}
+
 export function computeExplorerMetadataDigest(input: {
   collectionId: number
   name: string
   externalUrl: string
 }): string {
-  const canonical = JSON.stringify({
-    collectionId: input.collectionId,
-    name: input.name,
-    externalUrl: input.externalUrl,
-  })
-  return createHash("sha256").update(canonical, "utf8").digest("hex")
+  if (!Number.isSafeInteger(input.collectionId) || input.collectionId <= 0) {
+    throw new Error("collectionId must be a positive safe integer.")
+  }
+  const encoder = new TextEncoder()
+  const name = encoder.encode(input.name)
+  const url = encoder.encode(input.externalUrl)
+  if (name.length === 0 || name.length > 256 || url.length > 1024) {
+    throw new Error("Metadata name or URL exceeds the contract byte limit.")
+  }
+  const canonical = Buffer.concat([
+    u64be(BigInt(input.collectionId)),
+    u32be(name.length),
+    Buffer.from(name),
+    u32be(url.length),
+    Buffer.from(url),
+  ])
+  return createHash("sha256").update(canonical).digest("hex")
 }
 
 async function defaultSorobanExplorerAdapter(
   collectionId: number,
   signal: AbortSignal,
-): Promise<Omit<ExplorerMetadataRecord, "digest" | "fetchedAt">> {
+): Promise<Omit<ExplorerMetadataRecord, "fetchedAt">> {
   const rpcUrl = process.env.SOROBAN_RPC_URL?.trim() || "https://soroban-testnet.stellar.org"
   const contractId = process.env.PHASE_EXPLORER_METADATA_CONTRACT_ID?.trim()
-  if (!contractId) {
-    throw new Error("EXPLORER_CONTRACT_UNCONFIGURED")
-  }
+  if (!contractId) throw new Error("EXPLORER_CONTRACT_UNCONFIGURED")
+
+  // Rust DataKey::CollectionMetadata(u64) encodes as a contracttype enum Vec:
+  // [Symbol("CollectionMetadata"), U64(collectionId)].
+  const key = xdr.ScVal.scvVec(new xdr.ScVec([
+    xdr.ScVal.scvSymbol("CollectionMetadata"),
+    nativeToScVal(BigInt(collectionId), { type: "u64" }),
+  ]))
+  const ledgerKey = xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({
+    contract: new Address(contractId).toScAddress(),
+    key,
+    durability: xdr.ContractDataDurability.persistent(),
+  }))
 
   const response = await fetch(rpcUrl, {
     method: "POST",
@@ -79,16 +114,42 @@ async function defaultSorobanExplorerAdapter(
       jsonrpc: "2.0",
       id: `explorer-meta-${collectionId}`,
       method: "getLedgerEntries",
-      params: { keys: [] },
+      params: { keys: [ledgerKey.toXDR("base64")] },
     }),
     signal,
   })
-  if (!response.ok) {
-    throw new Error(`EXPLORER_RPC_HTTP_${response.status}`)
+  if (!response.ok) throw new Error(`EXPLORER_RPC_HTTP_${response.status}`)
+
+  const payload = await response.json() as {
+    error?: { message?: string }
+    result?: { entries?: Array<{ xdr: string }> }
+  }
+  if (payload.error) throw new Error(payload.error.message || "EXPLORER_RPC_ERROR")
+  const entryXdr = payload.result?.entries?.[0]?.xdr
+  if (!entryXdr) throw new Error("EXPLORER_METADATA_NOT_FOUND")
+
+  const ledgerEntry = xdr.LedgerEntry.fromXDR(entryXdr, "base64")
+  if (ledgerEntry.data().switch() !== xdr.LedgerEntryType.contractData()) {
+    throw new Error("EXPLORER_METADATA_INVALID_LEDGER_ENTRY")
+  }
+  const raw = scValToNative(ledgerEntry.data().contractData().val()) as Record<string, unknown>
+  const name = raw.collection_name
+  const externalUrl = raw.external_url
+  const verified = raw.verified
+  const digestBytes = raw.metadata_digest
+  if (typeof name !== "string" || typeof externalUrl !== "string" ||
+      typeof verified !== "boolean" || !(digestBytes instanceof Uint8Array) ||
+      digestBytes.length !== 32) {
+    throw new Error("EXPLORER_METADATA_INVALID_RECORD")
   }
 
-  // Contract read stubbed to fail closed when no verified record is returned by RPC
-  throw new Error("EXPLORER_METADATA_NOT_FOUND")
+  return {
+    collectionId,
+    name,
+    externalUrl,
+    verified,
+    digest: Buffer.from(digestBytes).toString("hex"),
+  }
 }
 
 function evaluateMetadataMatch(

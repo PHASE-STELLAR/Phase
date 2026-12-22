@@ -251,7 +251,9 @@ export type ProfileHandleResolution =
   | {
       ok: false;
       error: string;
-      code: "FLAG_DISABLED" | "NOT_FOUND" | "INVALID_HANDLE" | "HANDLE_TAKEN";
+      code: "FLAG_DISABLED" | "NOT_FOUND" | "INVALID_HANDLE" | "HANDLE_TAKEN" | "HANDLE_HELD";
+      /** HANDLE_HELD: when the released handle can be claimed by another wallet. */
+      availableAt?: number;
       featureEnabled: boolean;
     };
 
@@ -260,6 +262,15 @@ const PROFILE_HANDLE_MAX = 24;
 const PROFILE_HANDLE_PATTERN = /^[a-z0-9][a-z0-9._-]*[a-z0-9]$/;
 
 type ArtistAliasStore = Record<string, { alias: string; updatedAt: number }>;
+
+/**
+ * Spike 517 / phase-291: a handle a wallet gives up stays held for that wallet
+ * for HANDLE_RELEASE_HOLD_MS. Without the hold, the moment a creator renames,
+ * any wallet could take their old handle and every link, mention and follow
+ * that names it would point at the impostor.
+ */
+export const HANDLE_RELEASE_HOLD_MS = 30 * 24 * 60 * 60 * 1000;
+type HandleHoldStore = Record<string, { previousWallet: string; releasedAt: number }>;
 
 function isPhase96Enabled(): boolean {
   const value = (
@@ -372,21 +383,61 @@ export async function saveProfileHandle(
     };
   }
 
+  const holdReleased = isFeatureEnabled("phase-291");
+  const now = Date.now();
+  let heldUntil = 0;
+
   // Uniqueness is checked inside the store lock. Reading first and writing
-  // after let two wallets concurrently claim the same handle.
-  const claim = await updateStore<ArtistAliasStore, "ok" | "taken">(
+  // after let two wallets concurrently claim the same handle. The hold sidecar
+  // is a different file, so taking its lock inside this one cannot deadlock;
+  // nothing takes the two locks in the opposite order.
+  const claim = await updateStore<ArtistAliasStore, "ok" | "taken" | "held">(
     "artistProfiles",
-    (store) => {
+    async (store) => {
       const taken = Object.entries(store).find(
         ([wallet, profile]) =>
           wallet !== walletAddress &&
           normalizeProfileHandle(profile.alias) === normalized,
       );
       if (taken) return "taken";
-      store[walletAddress] = { alias: normalized, updatedAt: Date.now() };
+      const previous = store[walletAddress]
+        ? normalizeProfileHandle(store[walletAddress].alias)
+        : null;
+      if (holdReleased) {
+        const held = await updateStore<HandleHoldStore, boolean>("profileHandleHolds", (holds) => {
+          for (const [handle, hold] of Object.entries(holds)) {
+            if (now - hold.releasedAt >= HANDLE_RELEASE_HOLD_MS) delete holds[handle];
+          }
+          const hold = holds[normalized];
+          if (hold && hold.previousWallet !== walletAddress) {
+            heldUntil = hold.releasedAt + HANDLE_RELEASE_HOLD_MS;
+            return true;
+          }
+          // Reclaiming your own released handle ends its hold.
+          delete holds[normalized];
+          if (previous && previous !== normalized) {
+            holds[previous] = { previousWallet: walletAddress, releasedAt: now };
+          }
+          return false;
+        });
+        if (held) return "held";
+      }
+      store[walletAddress] = { alias: normalized, updatedAt: now };
       return "ok";
     },
   );
+
+  if (claim === "held") {
+    const { incSecurityCounter } = await import("@/lib/security-counters");
+    incSecurityCounter("profile_handle_takeover_blocked");
+    return {
+      ok: false,
+      error: "This handle was recently released by another wallet and is on hold",
+      code: "HANDLE_HELD",
+      availableAt: heldUntil,
+      featureEnabled,
+    };
+  }
 
   if (claim === "taken") {
     return {
@@ -397,12 +448,11 @@ export async function saveProfileHandle(
     };
   }
 
-  const updatedAt = Date.now();
   return {
     ok: true,
     walletAddress,
     handle: normalized,
-    updatedAt,
+    updatedAt: now,
     featureEnabled,
   };
 }

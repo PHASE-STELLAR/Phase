@@ -1,4 +1,8 @@
+import { serverLog } from "@/lib/server-logger"
 import { NextRequest, NextResponse } from "next/server"
+import { backoffDelayMs, isPhase214Enabled, parseRetryAfter } from "@/lib/phase-transport-error"
+import { isFeatureEnabled } from "@/lib/feature-flags"
+import { retryAfterHeaderValue } from "@/lib/edge-request-context"
 
 /** Upstream Soroban JSON-RPC (solo servidor; el navegador llama a esta ruta en el mismo origen). */
 const DEFAULT_SOROBAN_TESTNET_RPC = "https://soroban-testnet.stellar.org"
@@ -22,10 +26,23 @@ function attemptsPerUrl(): number {
   return process.env.NODE_ENV === "development" ? 3 : 2
 }
 
-/** Pausa entre reintentos al mismo upstream: 1s, 2s, 4s… (no saturar con 503). */
-function proxyRetryBackoffMs(attemptIndex: number): number {
-  const i = Math.max(0, Math.min(attemptIndex, 8))
-  return 1000 * 2 ** i
+/**
+ * Pausa entre reintentos al mismo upstream. Legacy: 1s, 2s, 4s… (acotado a 8).
+ * Con phase-214: exponential backoff con jitter, límite superior y respeto a
+ * `Retry-After` del upstream (phase-214 off = comportamiento anterior).
+ */
+function proxyRetryBackoffMs(attemptIndex: number, retryAfterHeader?: string | null): number {
+  if (!isPhase214Enabled()) {
+    const i = Math.max(0, Math.min(attemptIndex, 8))
+    return 1000 * 2 ** i
+  }
+  return Math.round(
+    backoffDelayMs(attemptIndex, parseRetryAfter(retryAfterHeader), {
+      baseDelayMs: 1000,
+      maxDelayMs: 8_000,
+      maxRetryAfterMs: 30_000,
+    }),
+  )
 }
 
 /** HTTP que suelen ser transitorios en el RPC público de testnet. */
@@ -67,16 +84,47 @@ function sorobanUpstreamCandidates(): string[] {
  * Cuando el upstream falla del todo, respondemos **HTTP 200** + JSON-RPC `error`.
  * Si usáramos 503, Axios del SDK lanza antes de leer el cuerpo → solo "Request failed with status code 503".
  */
-function jsonRpcUpstreamError(message: string, rpcId: string | number | null): NextResponse {
+function jsonRpcUpstreamError(
+  message: string,
+  rpcId: string | number | null,
+  retryAfterMs: number | null = null,
+): NextResponse {
+  // phase-293 (spike 519): the longest Retry-After any upstream asked for is
+  // passed on (header + error.data), so the wallet UI waits instead of
+  // re-submitting into the same 429/503 storm. The JSON-RPC envelope and the
+  // 200 status stay unchanged for existing SDK clients.
+  const retryAfter = retryAfterMs !== null ? retryAfterHeaderValue(retryAfterMs) : null
   const body = JSON.stringify({
     jsonrpc: "2.0",
-    error: { code: -32603, message },
+    error: {
+      code: -32603,
+      message,
+      ...(retryAfter ? { data: { retry_after_seconds: Number(retryAfter) } } : {}),
+    },
     id: rpcId,
   })
   return new NextResponse(body, {
     status: 200,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(retryAfter ? { "Retry-After": retryAfter } : {}),
+    },
   })
+}
+
+/**
+ * Spike 519: the failure detail names upstream URLs, which can carry an RPC
+ * provider key in the query string. It reaches the browser only in development.
+ */
+function upstreamFailureMessage(lastFailure: string, urlsTried: number): string {
+  if (process.env.NODE_ENV === "development") {
+    return (
+      `Soroban RPC no disponible tras reintentos (${lastFailure}). ` +
+      `Si ves timeouts, sube SOROBAN_PROXY_FETCH_TIMEOUT_MS (p. ej. 90000) en local; en Vercel hace falta plan con funciones >10s o un RPC más rápido. ` +
+      `También puedes fijar STELLAR_RPC_URL / STELLAR_RPC_FALLBACK_URLS.`
+    )
+  }
+  return `Soroban RPC unavailable after retries (${urlsTried} upstream${urlsTried === 1 ? "" : "s"} tried).`
 }
 
 function parseJsonRpcId(rawBody: string): string | number | null {
@@ -237,6 +285,7 @@ export async function POST(req: NextRequest) {
     const urls = sorobanUpstreamCandidates().slice(0, 5)
     const perUrl = attemptsPerUrl()
     let lastFailure = "unknown"
+    let upstreamRetryAfterMs: number | null = null
 
   for (let urlIdx = 0; urlIdx < urls.length; urlIdx++) {
     const url = urls[urlIdx]!
@@ -289,8 +338,10 @@ export async function POST(req: NextRequest) {
           lastFailure = `${url} → HTTP ${upstream.status}`
           recordUpstreamFailure(url, upstream.status === 429)
           if (isHalfOpenProbe) completeHalfOpenProbe(url)
+          const askedMs = parseRetryAfter(upstream.headers.get("retry-after"))
+          if (askedMs !== null) upstreamRetryAfterMs = Math.max(upstreamRetryAfterMs ?? 0, askedMs)
           if (attempt + 1 < perUrl) {
-            await sleep(proxyRetryBackoffMs(attempt))
+            await sleep(proxyRetryBackoffMs(attempt, upstream.headers.get("retry-after")))
             continue
           }
           break
@@ -318,7 +369,7 @@ export async function POST(req: NextRequest) {
 
     if (process.env.NODE_ENV === "development") {
       // eslint-disable-next-line no-console
-      console.error("[soroban-rpc] all upstream attempts failed", {
+      serverLog.error("[soroban-rpc] all upstream attempts failed", {
         lastFailure,
         timeoutMs: fetchTimeoutMs,
         urlsTried: urls.length,
@@ -332,10 +383,9 @@ export async function POST(req: NextRequest) {
     }
 
     return jsonRpcUpstreamError(
-      `Soroban RPC no disponible tras reintentos (${lastFailure}). ` +
-        `Si ves timeouts, sube SOROBAN_PROXY_FETCH_TIMEOUT_MS (p. ej. 90000) en local; en Vercel hace falta plan con funciones >10s o un RPC más rápido. ` +
-        `También puedes fijar STELLAR_RPC_URL / STELLAR_RPC_FALLBACK_URLS.`,
+      upstreamFailureMessage(lastFailure, urls.length),
       rpcId,
+      isFeatureEnabled("phase-293") ? upstreamRetryAfterMs : null,
     )
   } finally {
     inFlight -= 1

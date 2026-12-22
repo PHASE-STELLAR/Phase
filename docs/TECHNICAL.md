@@ -59,6 +59,10 @@ flowchart TB
   RPC --> TokenContract
 ```
 
+### Prediction resolution disputes (phase-197)
+
+When phase-197 is enabled, prediction market resolution uses the versioned state machine `open → proposed → challenged → resolved`. A creator proposes after the market closes; another verified SEP-10 wallet can challenge within 24 hours with an IPFS evidence CID. A challenge opens a 24-hour, one-wallet-one-vote poll. A strict majority finalizes the outcome; ties remain unresolved. Every transition uses an expected SQLite version, poll votes are unique per market and wallet, and a SHA-256 hash chain provides a replayable decision log. Transitions require phase-176 analytics warehouse readiness; warehouse failure aborts the transition. When phase-197 is off, the existing direct resolution path is unchanged.
+
 ---
 
 ## 3. Repository Structure
@@ -72,7 +76,7 @@ flowchart TB
 | `lib/phase-copy.ts` | Centralized i18n dictionary (EN/ES) |
 | `lib/server-data-paths.ts` | Writable data location abstraction |
 | `lib/json-store.ts` | Serialized read-modify-write + atomic write for the JSON sidecar stores (§5.4) |
-| `lib/feature-flags.ts` | Flag registry (phase-107,111,113,114 + 116,117,119,120 + 121..124, env resolution, rollback notes) |
+| `lib/feature-flags.ts` | Flag registry (phase-107,111,113,114 + 116,117,119,120 + 121..124 + 154,160,161,164,165,213..216, env resolution, rollback notes) |
 | `lib/world-conflict.ts` | World save conflict detection (phase-105): version check + per-author vector clock normalization (object / `Map` / entries array) and ordering |
 | `lib/story-arc-continuity.ts` | AI story-arc continuity check against recent world narratives (phase-107) |
 | `lib/narrative-world-store.ts` | World/narrative JSON store + localized per-(tokenId,lang) narrative cache (phase-111) + world export snapshot builder and markdown renderer (phase-112) + collaborative role store with ownership enforcement (phase-109) + lore link store with back-reference index (phase-115) |
@@ -190,6 +194,10 @@ settlement verifier and must not accept unsigned base64 payloads.
 | `phase-143` | `GET/POST /api/notifications/winback` | AI-driven churn and winback: dormancy tier classification, tailored return hooks, randomized experiment cohorts, and 7-day fatigue caps | `404` disabled |
 | `phase-144` | `GET/POST /api/governance/ve-lock` | ve-PHASELQ time-locked governance escrow: decaying lock weight (`1-208` weeks), pro-rata treasury fee-share distribution, and claims | `404` disabled |
 | `phase-145` | `GET/POST /api/governance/gauge` | Gauge voting for emissions: ve-weight-proportional votes directing weekly quest budget allocations across collections | `404` disabled |
+| `phase-213` | `POST /api/rum/ingest`, `components/web-vitals-reporter.tsx`, `.github/workflows/web-vitals-budget.yml` | Closed-label RUM: five whitelisted fields only (normalized route, `LCP|INP|CLS`, value, SHA-256 session hash, ts). CI evaluates p75 against the per-route budget table and comments deltas on the PR | `404` disabled; no observers registered; workflow skips; no evaluation |
+| `phase-214` | Callers of `lib/phase-error-presentation.ts` + `app/api/soroban-rpc/route.ts` | Typed transport errors (429/5xx/timeout/network) with `Retry-After` parsing, bounded jittered backoff and retryable descriptors (1001..1004) | Legacy `humanizePhaseHostErrorMessage` and fixed 1s/2s/4s proxy backoff |
+| `phase-215` | `/api/admin/webhook-subscriptions/*`, `/api/admin/webhook-deliveries`, `app/admin/webhook-subscriptions` | Signed `settle.verified` / `market.offer_accepted` / `faucet.claim_completed` emissions; https-only SSRF fence with DNS pinning; delivery log + redelivery UI; per-endpoint circuit breaker | All admin routes `404`; no emissions; rows inert |
+| `phase-216` | `POST /api/phase-nft/verify`, `POST /api/faucet`, `GET /api/market`, bulk CSV | Viewer/claim age gates return `451 AGE_RESTRICTED`; license revocation delists a collection in the same request; listings and CSV carry license metadata; decisions appended to an audit log | Gates are no-ops; no `license` field; CSV columns omitted |
 
 ### 5.3 Signal concurrency contract
 
@@ -490,9 +498,24 @@ npm run lint
 npm test
 ```
 
-`npm test` (vitest) covers the JSON store concurrency contract described in §5.3,
-including the 50-concurrent-writer cases. Each test runs against its own
-`PHASE_SERVER_DATA_DIR` temp directory, so it never touches `.data`.
+`npm test` (vitest) is the single TypeScript test harness. `vitest.config.ts`
+declares two projects that run in one invocation and share one coverage report
+(`npm run test:coverage`):
+
+- `unit` — `lib/__tests__/**/*.test.ts` (`npm run test:unit`), including the
+  JSON store concurrency contract described in §5.3 and its
+  50-concurrent-writer cases.
+- `integration` — `tests/**/*.test.ts` (`npm run test:integration`). These were
+  standalone `tsx` / `node:test` scripts that CI never ran; they are now
+  `describe` / `it` suites. `tests/setup.ts` gives every test file a fresh
+  `PHASE_SERVER_DATA_DIR` (also `PHASE_DATA_DIR` / `PHASE_DATA_ROOT`) temp
+  directory, restores real timers after each test and deletes the directory
+  afterwards; the project runs in the `forks` pool with `isolate: true`, so
+  parallel workers never share `.data`. Env that a module reads at import time
+  is set inside `vi.hoisted(...)`.
+
+`npm run test:adapters` runs only the SEP-50 / bridge / cross-chain / flag
+suites (used by `.github/workflows/flag-integrity.yml`).
 
 Contract commands are documented in [`contracts/README.md`](../contracts/README.md).
 
@@ -500,8 +523,9 @@ Contract commands are documented in [`contracts/README.md`](../contracts/README.
 
 `.github/workflows/ci.yml` runs on every PR and push to `main`:
 
-- `contracts` — compiles and tests both Soroban crates (`mock-token`, `phase-protocol`) against `wasm32-unknown-unknown`.
+- `contracts` — compiles and tests every Soroban crate (`mock-token`, `phase-protocol`, `explorer-metadata`, `proof-relay`) against `wasm32-unknown-unknown`.
 - `web` — `npm run lint` (non-blocking: 286 pre-existing errors), `npm run typecheck` and `npm test` (both blocking), and `npm run build`.
+- `.github/workflows/mutation-testing.yml` — weekly (Monday 04:17 UTC) and on `workflow_dispatch`: runs `cargo mutants` per crate with the crate's `.cargo/mutants.toml` and fails if any mutant in the configured auth / replay-guard / fee-split / bond-slashing functions survives; the `mutants.out` report is uploaded as an artifact.
 - `deploy-staging` — on push to `main` only, behind a `staging` GitHub environment: builds + optimizes `phase-protocol` and runs `scripts/deploy-phase-sep50.ts` against testnet using repo secrets/vars.
 
 ---
@@ -748,7 +772,7 @@ Flag: `phase-176` (`NEXT_PUBLIC_FEATURE_PHASE_176` / `FEATURE_PHASE_176`). Defau
 
 - `lib/cost-budgets.ts`: Closed `COST_SURFACES` taxonomy; per-surface budgets from `PHASE_COST_BUDGET_<SURFACE>` (units; unset = unlimited); persisted daily burn windows in `cost-budgets.json` (window length `PHASE_COST_BUDGET_WINDOW_MS`, default 24h). Warning at 80% (`PHASE_COST_BUDGET_WARNING_RATIO`), halt at ≥100%.
 - Kill-switch: `isSurfaceHalted(surface)` (process-local cache refreshed under the store lock); `forge-agent` and `agent/forge` refuse with `503 FORGE_SURFACE_HALTED` + `Retry-After: 300` before spend; refused charges increment `budget_halt_refusal`.
-- Alerts: `evaluateSurfaceBudgets` fires `sendWebhookAlert` only on alert-level transitions (warning / critical / recovery info). Hourly cron `GET /api/cron/cost-budgets` (`CRON_SECRET` / `x-vercel-cron` auth, registered in `vercel.json`); operator view `GET /api/cost-budgets/health` evaluates without alerts.
+- Alerts: `evaluateSurfaceBudgets` fires `sendWebhookAlert` only on alert-level transitions (warning / critical / recovery info). Hourly cron `GET /api/cron/cost-budgets` (`authorizeCronRequest` + `guardCronExecution`, see §33; registered in `vercel.json`); operator view `GET /api/cost-budgets/health` evaluates without alerts.
 - Findings: `docs/spikes/614-cost-accounting-budgets-findings.md`.
 
 ## 23. Billing and metering for paid forge tiers (spike 615)
@@ -785,7 +809,22 @@ Flag: `phase-172` (`NEXT_PUBLIC_FEATURE_PHASE_172` / `FEATURE_PHASE_172`). Defau
 - `PHASE_DATABASE_URL` + flag → `dual`; otherwise `primary-only`.
 - Check two databases with `npm run db:parity -- <left> <right>`.
 - Counters: `db_parity_checked`, `db_parity_mismatch`, `db_dual_write_ok|drift|shed`.
-- Not covered: a `pg` driver, async re-plumbing of the `MAX_CAS_ATTEMPTS` loops, advisory locks replacing `fileQueues`, pool storm testing.
+- Not covered here (see phase-212 below): advisory locks replacing `fileQueues`.
+
+### 22.1 phase-212 — Postgres driver, async CAS, live parity, pool storm
+
+Flag: `phase-212` plus `PHASE_DATABASE_URL`. Default off.
+
+- `lib/postgres-driver.ts`: lazily imports `pg` only in dual mode (no new hard dependency); `PgPoolLike` is injectable so tests use a fake pool. `translateSql` qualifies tables into an isolated schema and rewrites `?` → `$n`; `INSERT OR REPLACE` is rejected in favour of an explicit conflict target. `createPostgresParitySource` reads tables/columns/primary keys through `information_schema`.
+- `lib/async-cas.ts`: `SyncCasGate` keeps the authoritative primary read+write atomic in one event-loop turn (preserving the 50-writer CAS contract); a successful CAS is shadowed to Postgres through a `DualWriter` whose in-flight cap sheds with `PoolShedError` instead of queueing. `signal-store`'s `upvoteSignal`/`voteOnPoll` use this path. `setMode("primary-only")` / unset flag is rollback.
+- `compareSourcesAsync` in `lib/db-parity.ts` awaits either side, so the existing typed parity suite runs against a real Postgres. The live suite is skipped unless `PHASE_DATABASE_URL` is set and uses `perTestSchemaName` + `DROP SCHEMA … CASCADE`.
+- Counters: `db_postgres_driver_opened|schema_created|schema_dropped`, `db_pool_shed`, `db_cas_applied|conflict`.
+
+### 22.2 phase-209/210/211 — RPC batching, owner batching, server logging
+
+- `lib/rpc-batch.ts` (phase-209): `createBatchingRpcTransport` groups same-tick JSON-RPC calls into one array and isolates sub-call errors; `SharedRpcCache` has an in-memory fallback and a KV adapter; `readThroughSharedCache` shares one in-flight promise locally and one TTL value across instances, with stale-on-error. Wired into `simulateContractCall`.
+- `lib/owner-read-batcher.ts` (phase-210) + `mgetStoreRecords`/`mgetStores` in `lib/json-store.ts`: explore/exhibitions/world-page owner reads go index → sidecar mget → chunked batch. `benchmarkOwnerReads` reports `unbatchedRpcCalls` vs `batchedRpcCalls`. New sidecar: `owner-index.json`.
+- `lib/server-logger.ts` (phase-211): `serverLog` routes all `app/api/**` calls through `emitLog`, masks wallets/CIDs/seeds, emits one structured line via `writeConsoleLine`, and `after()` flushes the batch on serverless freeze. Flag off is an identity emitter. Closed counter list: `LOG_PIPELINE_COUNTERS`.
 
 ## 23. Preview environment isolation (spike 603)
 
@@ -815,7 +854,7 @@ Flag: `phase-179` (`NEXT_PUBLIC_FEATURE_PHASE_179` / `FEATURE_PHASE_179`). Defau
 - `executeWalletErasure(wallet)`: validates the `G...` address, runs `assertNoLegalHold("wallet", …, "erasure")` (a hit → `RetentionErasureError LEGAL_HOLD_ACTIVE`, HTTP 423 in the route, `gdpr_erasure_blocked` counted, nothing deleted), then erases five registered domains (`ERASURE_TARGETS`: notifications, age declarations, follows, push subscriptions, auth sessions) and appends a receipt to `gdpr-erasure-log.json` — fingerprint only, capped at 1000 receipts, schema `phase-gdpr-article-17-erasure` 1.0.0.
 - Deliberate exclusion: `terms-consents.json` is never erased (Art. 17(3)(b) proof of legal basis). SQLite tables are a documented partial slice.
 - `POST /api/user/erasure`: fail-closed auth — admin key (`checkAdminKey`) or a matching `x-wallet-address`/`acting_wallet` header; missing header 401, mismatch 403, hold 423.
-- `GET /api/cron/retention-sweep`: daily 03:15 UTC, `validateCronAuth` + `isCronBlockedInPreview` + `isRestoreInProgress` (503 + `Retry-After`).
+- `GET /api/cron/retention-sweep`: daily 03:15 UTC, `authorizeCronRequest` + `guardCronExecution` (preview fence, restore marker → 503 + `Retry-After`), see §33.
 
 ## 26. Analytics warehouse export: Parquet and NDJSON (spike 618)
 
@@ -838,7 +877,7 @@ Flag: `phase-181` (`NEXT_PUBLIC_FEATURE_PHASE_181` / `FEATURE_PHASE_181`). Defau
   - balances — `detectBalanceDrops`: ≥15% warning, ≥35% critical vs the previous run; no baseline needed.
 - Baseline hygiene: `detectAnomalies` measures BEFORE pushing, so a sample never pollutes its own reference; history rings cap at `maxHistory` 100 in `anomaly-baselines.json` (schema `phase-anomaly-baselines` 1.0.0).
 - `routeAnomalyAlerts` fans findings out through `sendWebhookAlert` with titles `Anomaly <kind>: <metric>` — distinct per kind+metric so the 15-minute `type:title` dedup cannot mask a second metric; attempts count `anomaly_alerts_routed`.
-- `GET /api/cron/anomaly-detect`: hourly at minute 5, `validateCronAuth` + preview fence + restore marker, then `collectAnomalySample` (volume SQL, counter snapshot, latest distributor health balances) → `detectAnomalies` → persist → route alerts → respond with findings.
+- `GET /api/cron/anomaly-detect`: hourly at minute 5, `authorizeCronRequest` + `guardCronExecution` (preview fence + restore marker, §33), then `collectAnomalySample` (volume SQL, counter snapshot, latest distributor health balances) → `detectAnomalies` → persist → route alerts → respond with findings.
 - Counters: `anomaly_checks_run`, `anomaly_volume_breaches`, `anomaly_counter_breaches`, `anomaly_balance_breaches`, `anomaly_alerts_routed`.
 - Not covered: per-channel alert thresholds, alert suppression windows beyond the webhook dedup, and a volume baseline warmer than one value per run.
 
@@ -913,5 +952,167 @@ Root spikes: `SPIKE_645_SEP50_CONFORMANCE.md`, `SPIKE_646_EVM_BRIDGE.md`,
 ```bash
 npm run flags:check
 npm run drill:kill-switch
-npm run test:adapters   # node:test adapter/flag checks (npm test runs vitest)
+npm run test:adapters   # vitest subset: flag, SEP-50, bridge, cross-chain suites
 ```
+
+## 33. Cron authorization boundary (`lib/ops/cron-auth.ts`)
+
+Every `/api/cron/*` route (`faucet-health`, `cost-budgets`, `anomaly-detect`,
+`retention-sweep`, `backup-snapshot`) delegates to one module instead of a
+copy-pasted `validateCronAuth`:
+
+- `authorizeCronRequest(req)` → `401` unless the caller is trusted:
+  development without `CRON_SECRET` is open; `x-vercel-cron` is honoured only
+  when `previewTrustsVercelCronHeader()` allows it (never in a phase-173
+  isolated preview); otherwise `Authorization: Bearer <CRON_SECRET>` must match.
+  `CRON_SECRET` unset outside development fails closed.
+- `cronSecretMatches(provided, expected)` hashes both values to 32-byte SHA-256
+  digests and compares them with `crypto.timingSafeEqual`, so neither content
+  nor length leaks through an early exit.
+- `guardCronExecution()` runs after the route's feature-flag check: previews
+  return `{ ok: true, skipped: "preview_cron_disabled" }` (counter
+  `preview_cron_blocked`) unless `PHASE_PREVIEW_CRON_ENABLED=1`, and a fresh
+  restore marker returns `503` + `Retry-After: 60`.
+
+`cost-budgets` previously trusted any `x-vercel-cron` header and skipped both
+fences; it now gets the same checks as the other routes.
+
+`vercel.json` schedules all five crons. `backup-snapshot` runs daily at 02:45
+UTC, before the 03:15 retention sweep, so the snapshot is taken before any
+sidecar is pruned. Tests: `lib/__tests__/cron-auth.test.ts`.
+
+## 34. Muxed accounts (CAP-27) and SEP-0029 memo-required preflight
+
+`lib/stellar-address.ts` (client-safe, no `node:*` imports) classifies
+addresses:
+
+| Prefix | `kind` | Classic payments | Soroban `Address` |
+| --- | --- | --- | --- |
+| `G...` | `account` | as-is | as-is |
+| `M...` | `muxed` | exact `M...` kept, so the 64-bit `muxedId` reaches Horizon | derived base `G...` |
+| `C...` | `contract` | rejected | as-is |
+
+`parseStellarAddress` returns `{ kind, address, baseAccount, muxedId }`
+(`muxedId` is a decimal string, never a JS number). `comparableStellarAccountG`
+compares identities by base account; `muxedAddressFor(G, id)` encodes one.
+
+Classic payouts (`lib/classic-liq.ts`, used by `POST /api/classic-liq`) run a
+pre-signing preflight:
+
+1. `resolveClassicPaymentDestination` accepts `G...` / `M...` only
+   (`INVALID_DESTINATION`, 400).
+2. `parseClassicPaymentMemo(memo, memoType)` accepts a text memo (≤ 28 UTF-8
+   bytes) or an ID memo (unsigned 64-bit) (`MEMO_INVALID`, 400).
+3. `readClassicWalletStatus` reads the base account from Horizon and sets
+   `memoRequired` when `data["config.memo_required"] === "MQ=="` (SEP-0029).
+4. `assertSep29MemoSatisfied` throws `MEMO_REQUIRED` (422) when the destination
+   requires a memo and neither a memo nor an `M...` id was supplied. This runs
+   before the trustline check, the claim and any signing.
+
+The payment operation uses the exact `M...` destination plus the memo when
+given; identity, compliance screening, claims and the tax ledger use the base
+`G...`. The audit line `[classic-liq] bootstrap payout submitted` records
+`destination`, `baseAccount`, `muxedId` and `memoType`, and the response
+echoes `destination` and `muxedId`.
+
+`/api/faucet` pays through Soroban, whose `Address` has no muxed form, so an
+`M...` input is normalized to its base `G...`.
+
+Errors are typed in `lib/phase-error-taxonomy.ts` (`ClassicDestinationError`,
+`DESTINATION_ERROR_CODES` in the disjoint 2000+ range, reachable through
+`describeAnyPhaseError`). The UI copy is `pickCopy(lang).classicDestination[code]`
+(en/es). Tests: `lib/__tests__/stellar-address.test.ts`,
+`lib/__tests__/classic-liq-sep29.test.ts`.
+
+## 35. Contract invariant and mutation testing
+
+- `explorer-metadata` and `proof-relay` now build on `soroban-sdk` 22 like the
+  other crates (the old `symbol_short!` event names longer than 9 characters
+  did not compile). Event topic strings are unchanged.
+- `explorer-metadata`: `initialize` runs once and requires the admin's auth;
+  only a collection's original creator can rewrite its metadata, and a rewrite
+  clears `verified`.
+- `proof-relay`: `initialize` runs once and requires the admin's auth.
+  Validator sets must be non-empty, duplicate-free and satisfy
+  `1 <= threshold <= len`. `verify_proof(msg_id, approvers)` requires at least
+  `threshold` distinct registered validators, each calling `require_auth`
+  (`InvalidSignature` for a non-validator, `ReplayProtection` for a duplicate);
+  a finalized proof cannot be re-finalized (`AlreadyVerified`).
+- `contracts/proof-relay/tests/cross_contract_invariants.rs` is a multi-contract
+  harness (Stellar Asset Contract → `explorer-metadata` → `proof-relay`) that
+  re-checks conservation of funds, verification-state and proof-finality
+  invariants after every step, plus a seeded 200-step random transfer
+  sequence.
+- `contracts/<crate>/.cargo/mutants.toml` scopes `cargo mutants` to auth,
+  replay-guard, fee-split and bond-slashing functions; see §11.1 for the
+  scheduled workflow.
+- Known gap: `phase-protocol` (missing `PhaseError` / `DataKey` variants) and
+  `mock-token` (missing `TokenError::MintLimitExceeded`) do not compile on
+  `main`. Their mutation jobs and the `phase-protocol` economy invariants
+  (95/5 split, tip fee, endowment vesting, bond slashing) can run once those
+  crates build again.
+
+## 36. Spikes 517–520: trust bundle, exactly-once forge, edge observability, signing orchestrator
+
+All four are flag-gated (`phase-291`…`phase-294`, default off) and answered in
+`docs/spikes/517-…`, `518-…`, `519-…`, `520-…`.
+
+- **517 / `phase-291`** — `lib/profile-trust-bundle.ts` builds the bundle from
+  `getProfile`, `getProfileHandle`, `getVerifiedArtistBadge` (required) and
+  `checkOnChainArtistAttestation` (degradable, 2.5 s cap). `lib/profile-store.ts`
+  holds a released handle for its previous wallet for 30 days
+  (`profileHandleHolds` sidecar, written inside the `artistProfiles` lock).
+  Always on: an RPC failure in `checkOnChainArtistAttestation` is cached for
+  15 s, not the 5-minute TTL of a real answer.
+- **518 / `phase-292`** — `lib/generation-job-store.ts` now writes through
+  `updateStore` (locked, atomic temp+rename) for jobs **and** the DLQ, and bumps
+  `version` on every write (always on). With the flag, `claimWebhookContinuation`
+  / `saveContinuationCheckpoint` / `finishWebhookContinuation` fence each run
+  with a token; `lib/forge-webhook-completion.ts` runs the missing steps only.
+  Single-instance scope as in §5.4: cross-instance exactly-once needs the
+  shared store, not this sidecar.
+- **519 / `phase-293`** — `lib/edge-request-context.ts` (edge-safe) validates
+  correlation ids and classifies outcomes; `middleware.ts` forwards the id to
+  handlers; `lib/api-observability.ts` counts `api_request_outcome`. Always on:
+  the Soroban proxy no longer returns upstream URLs (which can carry provider
+  keys) outside development, and `withHorizonBackoff` parses HTTP-date
+  `Retry-After` and caps the wait at 30 s (it used to retry at once on a date
+  and could wait unbounded on a large value).
+- **520 / `phase-294`** — `lib/signing-orchestrator.ts` (pure, injectable),
+  `lib/wallet-sign-submit.ts` (browser adapter), `sendSignedTransactionOnce` /
+  `getTransactionStatusOnce` in `lib/phase-protocol.ts`, copy in
+  `PHASE_SIGNING_COPY`. Counters: `wallet_sign_submitted`, `wallet_sign_retried`,
+  `wallet_sign_failed{code}`.
+
+New closed counters (all in `lib/security-counters.ts`): `profile_trust_bundle_*`,
+`profile_handle_takeover_blocked`, `forge_continuation_*`, `forge_late_failure_ignored`,
+`api_request_outcome`, `api_retry_after_propagated`, `wallet_sign_*`.
+
+Tests: `tests/profile-trust-bundle.test.ts`, `tests/forge-exactly-once.test.ts`,
+`tests/api-observability-edge.test.ts`, `tests/signing-orchestrator.test.ts`.
+
+Known gap fixed on the way: `app/api/agent/forge/route.ts` contained a pasted
+NestJS class inside its header comment (commit 4151e24), which broke parsing;
+`tsc --noEmit` stopped at those 12 syntax errors and never type-checked the rest
+of the tree. With the file restored, `tsc` reports 193 pre-existing type errors
+on `main` that were hidden behind it; this change adds none.
+
+
+## 37. Security hardening and token-bound vaults (#789, #790, #792)
+
+- **Proof relay:** validator identities are explicitly paired with Ed25519 public keys. Attestations carry a signer identity and 64-byte signature; the contract verifies signatures over a SHA-256 digest domain-separated by the relay contract address and Stellar network ID, message ID, source chain, per-chain nonce and payload. Proof records and nonce counters use persistent storage with TTL extension. Repeated initialization and duplicate signers are rejected.
+- **Explorer metadata:** collection records are persistent and TTL-extended. The original creator remains immutable; only that creator or the configured admin can update a record. Metadata changes clear verification. The contract stores a SHA-256 digest over a documented binary encoding and an update timestamp.
+- **Token-bound vault:** `contracts/token-bound-vault` contains a deterministic factory and per-NFT account. The account resolves `owner_of_u64` at execution time, requires that owner's authorization, and guards re-entry. Configure the factory address on `phase-protocol` with `set_token_bound_vault_factory`; once configured, NFT transfers to their own deterministic vault are rejected. The vault exposes a read-only SEP-41/SAC-style asset balance query.
+- **ZK allowlist and sealed auctions (#791):** `contracts/zk-auction` is a separate SDK 25.3.0 crate (Poseidon 25.0.1) because BN254 pairing/MSM and Poseidon host support require Protocol 25+. It includes a Groth16 BN254 verifier, a private 20-level Poseidon allowlist circuit with nullifiers, and a 16-bid sealed-auction circuit proving commitments, collateral bounds and winner maximality without revealing losing bids. `lib/zk/prover.ts` provides witness builders and snarkjs point serializers. The repository intentionally does not ship ceremony outputs or proving keys: the admin must install verification keys generated from the exact committed circuits after an independently reviewed trusted setup. Deploy only on Protocol 25+ and keep TTLs maintained.
+
+The proof-relay adapter now builds and submits Soroban transactions for `submit_proof` and `verify_proof`, then polls the RPC result. The explorer-metadata adapter reads the persistent contract-data ledger entry through Soroban RPC and validates the stored digest. Both adapters remain configuration-dependent: set the documented contract IDs, RPC URL, network passphrase, and relayer secret before enabling them. The ZK circuits still require generated and independently reviewed trusted-setup artifacts; install the matching verification keys before claims or auctions can be used. CI includes both new contract crates, but a successful Actions run is still required before merge.
+
+## SQLite versioned migrations
+
+The SQLite schema is defined by `lib/db/migrations/001_initial.ts` and applied by `runSqliteMigrations` in `lib/sqlite-db.ts`. The runner records the applied version in `PRAGMA user_version` and a `schema_migrations` ledger containing the migration name, SHA-256 checksum, and application timestamp. Warm startup checks the version and checksum without re-running DDL or data backfills. Legacy column additions and the signal-version normalization execute transactionally during the initial migration. Failures roll back and propagate to the caller; they are not swallowed. `schema_migrations` is internal metadata and is excluded from SQLite/Postgres table parity checks.
+
+## Soroban contract metadata and interface guardrails
+
+The four primary Soroban crates publish SEP-0046 contract metadata from Rust with the SDK `contractmeta!` macro. Entries include the SEP-0047 discovery claim, contract name/version/role, protocol version, the embedded `contractspecv0` interface section, and the repository URI. These entries are descriptive claims; consumers should verify the actual contract interface.
+
+The contract CI job inspects the compiled WASM metadata, compares the XDR interface against the PR base for the four primary contracts, and runs `wasm-opt -Oz` before enforcing a 64 KiB optimized-WASM budget. An intentional interface change therefore requires an explicit review rather than silently changing the published ABI.

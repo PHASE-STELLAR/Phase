@@ -1,3 +1,4 @@
+import { serverLog } from "@/lib/server-logger"
 /**
  * POST /api/webhooks/nanobanana
  *
@@ -6,6 +7,7 @@
  * Security:
  *  - HMAC-SHA256 signature verified against NANOBANANA_WEBHOOK_SECRET
  *    using the raw request body and the `x-nanobanana-signature` header.
+ *  - Fail-closed: if the secret is unset, every request is rejected (401).
  *  - Requests without a valid signature are rejected (401) and logged to the DLQ.
  *
  * Success flow:
@@ -21,17 +23,23 @@
  */
 
 import { NextRequest, NextResponse } from "next/server"
-import { createHmac, timingSafeEqual } from "node:crypto"
 import {
   getGenerationJobByTaskId,
   updateGenerationJob,
   appendGenerationDlq,
+  recordGenerationWebhookDelivery,
+  failGenerationJobIfOpen,
 } from "@/lib/generation-job-store"
+import { isFeatureEnabled } from "@/lib/feature-flags"
+import { incSecurityCounter } from "@/lib/security-counters"
+import { runForgeContinuation } from "@/lib/forge-webhook-completion"
+import { forgeWebhookContinuationSteps } from "@/lib/forge/webhook-continuation-steps"
 import { generateLoreStep } from "@/lib/forge/ai-pipeline"
 import { publishIpfsStep } from "@/lib/forge/ipfs-publisher"
 import { mintNftStep } from "@/lib/forge/pipeline"
 import { normalizeForgeImageStyleMode, normalizeForgeOutputLang } from "@/lib/forge/prompt-builder"
 import { isAnalyticsWarehouseEnabled, recordWarehouseEvent } from "@/lib/analytics-warehouse"
+import { verifyNanobananaSignature } from "@/lib/nanobanana-signature"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -43,30 +51,11 @@ function getWebhookSecret(): string | null {
 }
 
 /**
- * Verifies the HMAC-SHA256 signature on the raw body.
- * NanoBanana sends the signature as `x-nanobanana-signature: sha256=<hex>`.
+ * Fail-closed: when the secret is missing or the signature does not match,
+ * the callback is rejected. See lib/nanobanana-signature.ts.
  */
 function verifyWebhookSignature(rawBody: string, signatureHeader: string | null): boolean {
-  const secret = getWebhookSecret()
-  if (!secret) {
-    // No secret configured — skip signature check (development / initial setup)
-    console.warn("[nanobanana-webhook] NANOBANANA_WEBHOOK_SECRET not set; skipping signature check")
-    return true
-  }
-  if (!signatureHeader) return false
-
-  // Strip "sha256=" prefix if present
-  const receivedHex = signatureHeader.startsWith("sha256=")
-    ? signatureHeader.slice(7)
-    : signatureHeader
-
-  const expected = createHmac("sha256", secret).update(rawBody, "utf8").digest("hex")
-
-  try {
-    return timingSafeEqual(Buffer.from(receivedHex, "hex"), Buffer.from(expected, "hex"))
-  } catch {
-    return false
-  }
+  return verifyNanobananaSignature(getWebhookSecret(), rawBody, signatureHeader)
 }
 
 // ─── Payload types ────────────────────────────────────────────────────────────
@@ -187,7 +176,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   // Verify signature
   if (!verifyWebhookSignature(rawBody, signatureHeader)) {
-    console.error("[nanobanana-webhook] Invalid webhook signature", {
+    serverLog.error("[nanobanana-webhook] Invalid webhook signature", {
       signatureHeader,
       bodyPrefix: rawBody.slice(0, 120),
     })
@@ -197,17 +186,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       errorMessage: `Invalid signature. Header: ${signatureHeader ?? "(none)"}`,
       rawPayload: rawBody.slice(0, 1000),
     }).catch(() => {})
-    // Return 401 only when secret IS configured (otherwise log and proceed)
-    if (getWebhookSecret()) {
-      if (isAnalyticsWarehouseEnabled()) {
-        void recordWarehouseEvent({
-          surface: "forge",
-          stage: "webhook_rejected",
-          reason: "invalid_signature",
-        }).catch(() => {})
-      }
-      return NextResponse.json({ error: "Invalid signature" }, { status: 401 })
+    if (isAnalyticsWarehouseEnabled()) {
+      void recordWarehouseEvent({
+        surface: "forge",
+        stage: "webhook_rejected",
+        reason: "invalid_signature",
+      }).catch(() => {})
     }
+    return NextResponse.json({ error: "Invalid signature" }, { status: 401 })
   }
 
   // Parse payload
@@ -241,17 +227,25 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   if (!job) {
     // No matching job — may have already been cleaned up or was from a different instance
-    console.warn("[nanobanana-webhook] No generation job found for taskId:", taskId)
+    serverLog.warn("[nanobanana-webhook] No generation job found for taskId:", taskId)
     return new NextResponse(null, { status: 200 })
   }
 
   const now = Date.now()
+  // phase-292 (spike 518): exactly-once completion — duplicate or replayed
+  // deliveries never start a second pipeline, and late failures never
+  // overwrite a delivered image.
+  const exactlyOnce = isFeatureEnabled("phase-292")
 
   // Mark webhook received
-  await updateGenerationJob(job.id, {
-    lastWebhookAt: now,
-    webhookDeliveries: (job.webhookDeliveries ?? 0) + 1,
-  }).catch(() => {})
+  if (exactlyOnce) {
+    await recordGenerationWebhookDelivery(job.id, now).catch(() => null)
+  } else {
+    await updateGenerationJob(job.id, {
+      lastWebhookAt: now,
+      webhookDeliveries: (job.webhookDeliveries ?? 0) + 1,
+    }).catch(() => {})
+  }
 
   if (isAnalyticsWarehouseEnabled(job.payerAddress)) {
     void recordWarehouseEvent({
@@ -265,10 +259,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // Handle failure from NanoBanana
   if (successFlag === 2 || successFlag === 3) {
     const errMsg = errorMessage || `NanoBanana task failed (successFlag=${successFlag ?? "unknown"})`
-    console.error("[nanobanana-webhook] Task failed:", { taskId, errMsg })
-    await updateGenerationJob(job.id, { status: "failed", error: errMsg }).catch(() => {})
+    serverLog.error("[nanobanana-webhook] Task failed:", { taskId, errMsg, correlationId: job.correlationId })
+    if (exactlyOnce) {
+      const failed = await failGenerationJobIfOpen(job.id, errMsg).catch(() => ({ applied: false }))
+      if (!failed.applied) {
+        incSecurityCounter("forge_late_failure_ignored")
+        serverLog.warn("[nanobanana-webhook] Ignored failure callback for a delivered or finished job", {
+          taskId,
+          correlationId: job.correlationId,
+        })
+        return new NextResponse(null, { status: 200 })
+      }
+    } else {
+      await updateGenerationJob(job.id, { status: "failed", error: errMsg }).catch(() => {})
+    }
     await appendGenerationDlq({
       jobId: job.id,
+      correlationId: job.correlationId,
       txHash: job.txHash,
       taskId,
       source: "nanobanana_task_failure",
@@ -281,6 +288,22 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   // Handle success
   if (successFlag === 1 && imageUrl) {
+    if (exactlyOnce) {
+      void runForgeContinuation(job.id, forgeWebhookContinuationSteps, { imageUrl })
+        .then((result) => {
+          serverLog.log("[nanobanana-webhook] continuation", {
+            taskId,
+            correlationId: job.correlationId,
+            outcome: result.outcome,
+            ...(result.outcome === "skipped" ? { reason: result.reason } : {}),
+          })
+        })
+        .catch((err) => {
+          serverLog.error("[nanobanana-webhook] runForgeContinuation unhandled", err)
+        })
+      return new NextResponse(null, { status: 200 })
+    }
+
     await updateGenerationJob(job.id, {
       status: "webhook_received",
       imageUrl,
@@ -295,13 +318,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       payerAddress: job.payerAddress,
       collectionId: job.collectionId,
     }).catch((err) => {
-      console.error("[nanobanana-webhook] continueForgeAfterWebhook unhandled", err)
+      serverLog.error("[nanobanana-webhook] continueForgeAfterWebhook unhandled", err)
     })
 
     return new NextResponse(null, { status: 200 })
   }
 
   // successFlag === 0 or undefined — still processing, NanoBanana is pinging for progress
-  console.log("[nanobanana-webhook] Task still processing:", { taskId, successFlag })
+  serverLog.log("[nanobanana-webhook] Task still processing:", { taskId, successFlag })
   return new NextResponse(null, { status: 200 })
 }

@@ -1,5 +1,7 @@
+import { serverLog } from "@/lib/server-logger"
 import { NextRequest, NextResponse } from "next/server"
 import { phaseProtocolContractIdForServer } from "@/lib/phase-protocol"
+import { authorizeAdminRequest } from "@/lib/admin-key"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -19,12 +21,9 @@ function mercuryRestBase(): string {
  * Requiere header `x-admin-key` igual a `PHASE_ADMIN_KEY` si está definida.
  */
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  const adminKey = process.env.PHASE_ADMIN_KEY?.trim()
-  if (adminKey) {
-    const provided = req.headers.get("x-admin-key")?.trim()
-    if (provided !== adminKey) {
-      return NextResponse.json({ error: "Unauthorized." }, { status: 401 })
-    }
+  const auth = authorizeAdminRequest(req)
+  if (auth.status !== "ok") {
+    return NextResponse.json({ error: "Unauthorized." }, { status: auth.status === "unconfigured" ? 503 : 401 })
   }
 
   const jwt = process.env.MERCURY_JWT?.trim()
@@ -68,7 +67,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // echo before we register anything with Mercury.
   const urlCheck = validateWebhookUrl(webhookUrl)
   if (!urlCheck.ok) {
-    console.warn(
+    serverLog.warn(
       JSON.stringify({
         timestamp: new Date().toISOString(),
         level: "warn",
@@ -82,7 +81,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const challenge = crypto.randomUUID()
   const challengeOk = await verifyWebhookChallenge(webhookUrl, challenge)
   if (!challengeOk) {
-    console.warn(
+    serverLog.warn(
       JSON.stringify({
         timestamp: new Date().toISOString(),
         level: "warn",
@@ -211,12 +210,9 @@ export async function verifyWebhookChallenge(
  * Lista los webhooks registrados en Mercury para esta cuenta.
  */
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  const adminKey = process.env.PHASE_ADMIN_KEY?.trim()
-  if (adminKey) {
-    const provided = req.headers.get("x-admin-key")?.trim()
-    if (provided !== adminKey) {
-      return NextResponse.json({ error: "Unauthorized." }, { status: 401 })
-    }
+  const auth = authorizeAdminRequest(req)
+  if (auth.status !== "ok") {
+    return NextResponse.json({ error: "Unauthorized." }, { status: auth.status === "unconfigured" ? 503 : 401 })
   }
 
   const jwt = process.env.MERCURY_JWT?.trim()

@@ -1,8 +1,17 @@
 #![no_std]
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, token, Address, Bytes,
-    BytesN, Env, Map, String, Symbol, Vec,
+    BytesN, Env, IntoVal, Map, String, Symbol, Vec,
 };
+
+// SEP-0046 contract metadata; the `sep` claim follows SEP-0047 discovery.
+soroban_sdk::contractmeta!(key = "sep", val = "47");
+soroban_sdk::contractmeta!(key = "name", val = "PHASE Protocol");
+soroban_sdk::contractmeta!(key = "interface", val = "contractspecv0");
+soroban_sdk::contractmeta!(key = "role", val = "protocol");
+soroban_sdk::contractmeta!(key = "version", val = "0.1.0");
+soroban_sdk::contractmeta!(key = "protocol_version", val = "22");
+soroban_sdk::contractmeta!(key = "repository", val = "https://github.com/PHASE-STELLAR/Phase");
 
 mod economy;
 
@@ -52,18 +61,9 @@ pub enum PhaseError {
     BondAlreadyPosted = 37,
     NoOpenChallenge = 38,
     InvalidSchedule = 39,
-    // Soulbound, Delegation(token_id), and Rental errors (appended, never renumbered).
-    TokenSoulbound = 40,
-    AlreadyDelegated = 41,
-    InvalidDelegation = 42,
-    RentalSelfDeal = 43,
-    InvalidRentalAmount = 44,
-    // Spikes 672-675 & Raffle errors (<= 50 total variants per Soroban XDR spec limit).
-    EditionSupplyExhausted = 45,
-    DropNotLive = 46,
-    InvalidSplitPayees = 47,
-    RaffleStateError = 48,
-    RaffleGateError = 49,
+    /// `initialize` ya se ejecutó: re-inicializar permitiría re-apuntar token/tesorería y tomar el rol Admin.
+    AlreadyInitialized = 40,
+    TokenBoundVaultCycle = 41,
 }
 
 /// Configuración de una colección creada por un usuario (factory).
@@ -144,6 +144,8 @@ pub enum DataKey {
     OperatorForAll(Address, Address),
     /// Orden estable de `token_id` por titular (enumeración estilo ERC-721 `tokenOfOwnerByIndex`).
     OwnerTokenList(Address),
+    /// Guard de inicialización única (instance storage).
+    Initialized,
     /// Rifa commit-reveal por colección (una por `collection_id`).
     Raffle(u64),
     /// Participantes en orden de entrada.
@@ -156,32 +158,7 @@ pub enum DataKey {
     /// el ruteo real es un path payment clásico firmado por la tesorería, porque
     /// Soroban no puede emitir operaciones del DEX clásico.
     PoolLegConfig,
-    /// Spike 673: contador atómico por colección.
-    EditionCounter(u64),
-    /// Spike 673: cap explícito por colección (None = 10_000 legacy).
-    EditionCap(u64),
-    /// Spike 674: payees N-way comprometidos por colección.
-    SplitPayees(u64),
-    /// Spike 672: ventana de drop.
-    DropWindow(u64),
-    /// Spike 675: config Dutch auction.
-    DutchConfig(u64),
-    /// Bandera soulbound por token_id: bloquea transferencias de propiedad sin impedir badges/attestation.
-    Soulbound(u64),
-    /// Bandera soulbound por collection_id: nuevos mints heredan `Soulbound(token_id) = true`.
-    CollectionSoulbound(u64),
-    /// Delegación/alquiler activo por token_id (`live_until_ledger == 0` o `< current_ledger` = expirado).
-    Delegation(u64),
-}
-
-/// Delegación o alquiler temporal sobre un `token_id` sin mover la propiedad.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TokenDelegation {
-    pub delegate: Address,
-    pub live_until_ledger: u32,
-    pub is_rental: bool,
-    pub rental_amount: i128,
+    TokenBoundVaultFactory,
 }
 
 /// Configuración del pool leg (PHASELQ/XLM clásico o router Soroswap).
@@ -340,6 +317,26 @@ fn append_soroban_str_to_bytes(acc: &mut Bytes, s: &String) {
 
 fn append_literal_to_bytes(acc: &mut Bytes, lit: &[u8]) {
     acc.extend_from_slice(lit);
+}
+
+/// Refuse to transfer an NFT into the deterministic vault owned by that same NFT.
+fn reject_token_bound_vault_custody(env: &Env, recipient: &Address, token_id: u64) -> Result<(), PhaseError> {
+    let factory: Option<Address> = env.storage().instance().get(&DataKey::TokenBoundVaultFactory);
+    if let Some(factory_address) = factory {
+        let vault: Address = env.invoke_contract(
+            &factory_address,
+            &Symbol::new(env, "vault_address"),
+            soroban_sdk::vec![
+                env,
+                env.current_contract_address().into_val(env),
+                token_id.into_val(env),
+            ],
+        );
+        if &vault == recipient {
+            return Err(PhaseError::TokenBoundVaultCycle);
+        }
+    }
+    Ok(())
 }
 
 fn adjust_nft_balance_count(env: &Env, account: Address, delta: i128) {
@@ -756,8 +753,25 @@ pub struct PhaseProtocol;
 #[contractimpl]
 impl PhaseProtocol {
     /// `protocol_treasury` recibe el 5% de cada settle en colecciones con creador (collection_id > 0).
-    pub fn initialize(env: Env, admin: Address, token_address: Address, required_amount: i128, protocol_treasury: Address) {
+    pub fn initialize(
+        env: Env,
+        admin: Address,
+        token_address: Address,
+        required_amount: i128,
+        protocol_treasury: Address,
+    ) -> Result<(), PhaseError> {
+        // Guard de única inicialización. También detecta despliegues previos al guard
+        // (Admin en instance o token autorizado en persistent) para que su estado siga protegido.
+        if env.storage().instance().has(&DataKey::Initialized)
+            || env.storage().instance().has(&symbol_short!("Admin"))
+            || env.storage().persistent().has(&DataKey::AuthorizedToken)
+        {
+            return Err(PhaseError::AlreadyInitialized);
+        }
+
         admin.require_auth();
+
+        env.storage().instance().set(&DataKey::Initialized, &true);
 
         env.storage()
             .persistent()
@@ -779,13 +793,24 @@ impl PhaseProtocol {
             .persistent()
             .set(&DataKey::ProtocolTreasury, &protocol_treasury);
 
-        env.events().publish(
-            (Symbol::new(&env, "initialized"), admin.clone()),
-            (token_address, required_amount),
-        );
-
         // Store admin for in-place WASM upgrades.
         env.storage().instance().set(&symbol_short!("Admin"), &admin);
+
+        env.events().publish(
+            (Symbol::new(&env, "initialized"), admin.clone()),
+            (token_address, required_amount, protocol_treasury),
+        );
+
+        Ok(())
+    }
+
+    /// Configure the deterministic token-bound vault factory used to prevent NFT self-custody.
+    pub fn set_token_bound_vault_factory(env: Env, factory: Address) -> Result<(), PhaseError> {
+        let admin: Address = env.storage().instance()
+            .get(&symbol_short!("Admin")).ok_or(PhaseError::NotAuthorized)?;
+        admin.require_auth();
+        env.storage().instance().set(&DataKey::TokenBoundVaultFactory, &factory);
+        Ok(())
     }
 
     /// Replace the contract WASM in-place (preserves all storage). Only callable by the
@@ -797,6 +822,10 @@ impl PhaseProtocol {
             .get(&symbol_short!("Admin"))
             .expect("Admin not set — call initialize first");
         admin.require_auth();
+        env.events().publish(
+            (Symbol::new(&env, "upgraded"), admin),
+            new_wasm_hash.clone(),
+        );
         env.deployer().update_current_contract_wasm(new_wasm_hash);
     }
 
@@ -1385,6 +1414,7 @@ impl PhaseProtocol {
         if from == to {
             return Err(PhaseError::SelfTransfer);
         }
+        reject_token_bound_vault_custody(env, &to, token_id)?;
         let current: Address = env
             .storage()
             .persistent()

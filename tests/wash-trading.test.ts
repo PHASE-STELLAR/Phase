@@ -1,11 +1,9 @@
+import { describe, it, vi } from "vitest"
 /**
  * phase-77: wash-trading detection heuristics for listings — tests
- * Run: npx tsx tests/wash-trading.test.ts
+ * Run: npx vitest run tests/wash-trading.test.ts
  */
 import assert from "node:assert/strict"
-
-process.env.NEXT_PUBLIC_FEATURE_PHASE_77 = "1"
-process.env.FEATURE_PHASE_77 = "1"
 
 import {
   WashTradingDetectionError,
@@ -17,6 +15,11 @@ import {
   isPhase77Enabled,
   type TradeRecord,
 } from "@/lib/stellar"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_77 = "1"
+  process.env.FEATURE_PHASE_77 = "1"
+})
 
 const WALLET_A = "GA" + "A".repeat(54)
 const WALLET_B = "GB" + "B".repeat(53) + "A"
@@ -171,18 +174,12 @@ async function testWiringAudit() {
   console.log("✓ wiring audit succeeds")
 }
 
-async function run() {
-  await testFlagEnabled()
-  await testSelfTradingDetection()
-  await testCircularTradeDetection()
-  await testRapidFlipDetection()
-  await testCleanOrganicTrades()
-  await testFlagDisabledBlocksAnalysis()
-  await testWiringAudit()
-  console.log("\nAll wash-trading (phase-77) tests passed.\n")
-}
-
-run().catch((e) => {
-  console.error(e)
-  process.exit(1)
+describe("wash-trading", () => {
+  it("flag enabled", testFlagEnabled)
+  it("self trading detection", testSelfTradingDetection)
+  it("circular trade detection", testCircularTradeDetection)
+  it("rapid flip detection", testRapidFlipDetection)
+  it("clean organic trades", testCleanOrganicTrades)
+  it("flag disabled blocks analysis", testFlagDisabledBlocksAnalysis)
+  it("wiring audit", testWiringAudit)
 })

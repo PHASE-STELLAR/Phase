@@ -142,6 +142,15 @@ export {
 }
 
 /**
+ * The network the app signs for. The kit is initialized on TESTNET and
+ * lib/phase-protocol.ts builds every transaction with the testnet passphrase,
+ * so that is the only passphrase a hardware wallet may be asked to sign with.
+ */
+function appNetworkPassphrase(): string {
+  return TESTNET_PASSPHRASE
+}
+
+/**
  * Detect whether the currently-selected wallet module is a hardware wallet (Ledger).
  * Used to apply extra passphrase validation before signing.
  */
@@ -183,6 +192,15 @@ export async function signTransaction(
       return {
         error: {
           message: `Ledger: red desconocida (passphrase "${opts.networkPassphrase.slice(0, 32)}…"). Verificá que la app Stellar del Ledger esté abierta y en la red correcta. / Unknown network passphrase. Make sure the Stellar app is open on your Ledger and set to the correct network.`,
+        },
+      }
+    }
+    // phase-294 (spike 520): a Ledger is only asked to sign for the app's own
+    // network. Before, a mainnet passphrase on this testnet app only warned.
+    if (isFeatureEnabled("phase-294") && opts.networkPassphrase !== appNetworkPassphrase()) {
+      return {
+        error: {
+          message: `Ledger: wrong network passphrase for this app. / Red equivocada para esta app (passphrase mismatch).`,
         },
       }
     }

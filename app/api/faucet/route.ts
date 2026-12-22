@@ -1,3 +1,4 @@
+import { serverLog } from "@/lib/server-logger"
 import { recordTaxEvent } from "@/lib/tax-report"
 import { complianceGate } from "@/lib/compliance"
 import { NextRequest, NextResponse } from "next/server"
@@ -5,11 +6,14 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { serverDataJsonPath } from "@/lib/server-data-paths"
 import { withFileLock } from "@/lib/json-store"
+import { dispatchWebhookEvent } from "@/lib/webhook-delivery"
+import { AgeRestrictedError, enforceAgeGate216 } from "@/lib/age-gate-216"
 import {
   classicLiqIssuerForStellarToml,
   expectedClassicPhaserLiqSorobanContractId,
   readClassicWalletStatus,
 } from "@/lib/classic-liq"
+import { parseClassicAccountAddress } from "@/lib/stellar-address"
 import { validateFaucetIssuerConfig } from "@/lib/env-validation"
 import { warnPhaserLiqSacMismatchOnce } from "@/lib/phaser-liq-sac-warn"
 import { resolvePhaserLiqClassicAsset, summarizeSorobanFailedMint } from "@/lib/stellar"
@@ -20,7 +24,6 @@ import {
   Keypair,
   nativeToScVal,
   rpc,
-  StrKey,
   TransactionBuilder,
 } from "@stellar/stellar-sdk"
 import {
@@ -54,7 +57,14 @@ import {
   isSybilResistanceEnabled,
 } from "@/lib/sybil-resistance"
 import { isWalletDenied } from "@/lib/faucet-deny-list"
-import { verifyTurnstileToken, turnstileSiteKeyConfigured } from "@/lib/faucet-turnstile"
+import {
+  verifyTurnstileToken,
+  turnstileSiteKeyConfigured,
+  verifyHashcashProof,
+  verifySignedHashcashChallenge,
+  hashcashReplayGuard,
+  type SignedHashcashChallenge,
+} from "@/lib/faucet-turnstile"
 import { evaluatePreCreditGate, isPreCreditGateEnabled } from "@/lib/faucet-pre-credit-gate"
 import {
   abortStepClaim,
@@ -376,8 +386,10 @@ async function buildWalletStatus(wallet: string | null, claims: FaucetClaims) {
 
 /** Cliente puede comprobar disponibilidad y estado por wallet (sin filtrar secretos). */
 export async function GET(req: NextRequest) {
-  const wallet = req.nextUrl.searchParams.get("walletAddress")?.trim() ?? null
-  if (wallet && !StrKey.isValidEd25519PublicKey(wallet)) {
+  const rawWallet = req.nextUrl.searchParams.get("walletAddress")?.trim() || null
+  // Soroban `Address` has no muxed form: an M... resolves to its base G...
+  const wallet = rawWallet ? parseClassicAccountAddress(rawWallet)?.baseAccount ?? null : null
+  if (rawWallet && !wallet) {
     return NextResponse.json({ error: "walletAddress inválida." }, { status: 400 })
   }
   const claims = await readClaims()
@@ -466,7 +478,7 @@ function faucetMintLedgerFailedResponse(
   failed: rpc.Api.GetFailedTransactionResponse,
 ): NextResponse {
   const sorobanSummary = summarizeSorobanFailedMint(failed)
-  console.error("[faucet] Soroban mint/transfer FAILED (trustline ya verificada en esta petición)", {
+  serverLog.error("[faucet] Soroban mint/transfer FAILED (trustline ya verificada en esta petición)", {
     hash,
     sorobanSummary,
     ledger: failed.ledger,
@@ -536,12 +548,12 @@ async function preflightClassicTrustlineForMint(userAddress: string): Promise<Ne
       const nativeBalance = userData.balances?.find(b => b.asset_type === "native")?.balance
       const xlmAmount = nativeBalance ? parseFloat(nativeBalance) : 0
       if (xlmAmount < 1) {
-        console.warn(`[faucet] Warning: user ${userAddress.slice(0, 8)}... has only ${xlmAmount} XLM. Consider funding more.`)
+        serverLog.warn(`[faucet] Warning: user ${userAddress.slice(0, 8)}... has only ${xlmAmount} XLM. Consider funding more.`)
       }
     }
   } catch (e) {
     // Horizon intermitente: loggear pero no bloqueamos el mint
-    console.warn("[faucet] Horizon check failed, proceeding anyway:", e instanceof Error ? e.message : String(e))
+    serverLog.warn("[faucet] Horizon check failed, proceeding anyway:", e instanceof Error ? e.message : String(e))
     return null
   }
   return null
@@ -566,17 +578,18 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  let body: { walletAddress?: string; userAddress?: string; reward?: string; referralCode?: string; turnstileToken?: string; hashcashProof?: string }
+  let body: { walletAddress?: string; userAddress?: string; reward?: string; referralCode?: string; turnstileToken?: string; hashcashProof?: string; hashcash?: { signed: SignedHashcashChallenge; proof: string } }
   try {
-    body = (await req.json()) as { walletAddress?: string; userAddress?: string; reward?: string; referralCode?: string; turnstileToken?: string; hashcashProof?: string }
+    body = (await req.json()) as { walletAddress?: string; userAddress?: string; reward?: string; referralCode?: string; turnstileToken?: string; hashcashProof?: string; hashcash?: { signed: SignedHashcashChallenge; proof: string } }
   } catch {
     return NextResponse.json({ error: "JSON inválido." }, { status: 400 })
   }
 
-  const userAddress = (body.walletAddress ?? body.userAddress)?.trim()
-  if (!userAddress || !StrKey.isValidEd25519PublicKey(userAddress)) {
+  // Soroban `Address` has no muxed form: an M... resolves to its base G...
+  const userAddress = parseClassicAccountAddress(body.walletAddress ?? body.userAddress)?.baseAccount
+  if (!userAddress) {
     return NextResponse.json(
-      { error: "walletAddress (o userAddress) debe ser una cuenta Stellar G válida." },
+      { error: "walletAddress (o userAddress) debe ser una cuenta Stellar G (o M muxed) válida." },
       { status: 400 },
     )
   }
@@ -611,7 +624,20 @@ export async function POST(req: NextRequest) {
     }
   } else {
     // Legacy gate order (phase-247 off)
-    // Triple check #1: Check deny-list (governance veto)
+    // phase-216: claim-side age gate (451 on denial, no-op when flag off).
+  try {
+    await enforceAgeGate216(userAddress, "claim")
+  } catch (error) {
+    if (error instanceof AgeRestrictedError) {
+      return NextResponse.json(
+        { error: "Age restricted", code: error.code, detail: error.message },
+        { status: error.status },
+      )
+    }
+    throw error
+  }
+
+  // Triple check #1: Check deny-list (governance veto)
     if (await isWalletDenied(userAddress)) {
       return NextResponse.json(
         {
@@ -650,6 +676,37 @@ export async function POST(req: NextRequest) {
           { error: `Turnstile verification failed: ${msg}`, code: "TURNSTILE_ERROR" },
           { status: 500 },
         )
+      }
+    }
+
+    // Triple check #2b: hashcash proof-of-work (spike 563), behind FAUCET_HASHCASH_REQUIRED=1.
+    // The server sets the difficulty and signs the challenge, so a client cannot pick an easy one.
+    if (process.env.FAUCET_HASHCASH_REQUIRED === "1") {
+      const secret = process.env.FAUCET_HASHCASH_SECRET ?? ""
+      const difficulty = Number.parseInt(process.env.FAUCET_HASHCASH_DIFFICULTY ?? "20", 10)
+      const signed = body.hashcash?.signed
+      const proof = body.hashcash?.proof
+      if (!signed || !proof) {
+        return NextResponse.json(
+          { error: "Hashcash proof requerido.", code: "HASHCASH_REQUIRED" },
+          { status: 400 },
+        )
+      }
+      if (!secret) {
+        return NextResponse.json(
+          { error: "Hashcash not configured.", code: "HASHCASH_ERROR" },
+          { status: 500 },
+        )
+      }
+      const macOk = await verifySignedHashcashChallenge(signed, secret)
+      if (!macOk || signed.challenge.difficulty !== difficulty) {
+        return NextResponse.json({ error: "Hashcash challenge invalid.", code: "HASHCASH_INVALID" }, { status: 403 })
+      }
+      if (!(await verifyHashcashProof(proof, signed.challenge))) {
+        return NextResponse.json({ error: "Hashcash proof invalid.", code: "HASHCASH_INVALID" }, { status: 403 })
+      }
+      if (!hashcashReplayGuard.consume(signed.challenge.token)) {
+        return NextResponse.json({ error: "Hashcash proof already used.", code: "HASHCASH_REPLAYED" }, { status: 403 })
       }
     }
 
@@ -831,7 +888,7 @@ export async function POST(req: NextRequest) {
 
     // Validación adicional: verificar que el tokenId coincida con el SAC esperado
     if (tokenId !== sacExpected) {
-      console.warn("[faucet] Warning: PHASE_LIQ_TOKEN_CONTRACT no coincide con el SAC derivado del asset clásico", {
+      serverLog.warn("[faucet] Warning: PHASE_LIQ_TOKEN_CONTRACT no coincide con el SAC derivado del asset clásico", {
         configured: tokenId,
         expectedFromClassic: sacExpected,
       })
@@ -892,7 +949,7 @@ export async function POST(req: NextRequest) {
     if (isDistributorTopupEnabled(source) && useTransfer) {
       void prepareTopup(source).then((topup) => {
         if (topup.shouldTopup) {
-          console.log(`[faucet] phase-133 distributor auto-top-up: ${topup.reason}`)
+          serverLog.log(`[faucet] phase-133 distributor auto-top-up: ${topup.reason}`)
         }
       }).catch(() => {})
     }
@@ -924,6 +981,11 @@ export async function POST(req: NextRequest) {
       const out = await pollSubmittedMint(server, pendingHash)
       if (out.outcome === "SUCCESS") {
         await markClaim(userAddress, reward, pendingHash, row.faucetPending.amountStroops, row.faucetPending.at, row.faucetPending.tokenContract)
+        void dispatchWebhookEvent(
+          "faucet.claim_completed",
+          { wallet: userAddress, reward, txHash: pendingHash },
+          `faucet.claim_completed:${pendingHash}`,
+        ).catch(() => undefined)
         let streakInfo: StreakInfo | undefined
         if (reward === "daily") {
           const recorded = await recordDailyClaim(userAddress)
@@ -1134,6 +1196,11 @@ export async function POST(req: NextRequest) {
     const out = await pollSubmittedMint(server, hash)
     if (out.outcome === "SUCCESS") {
       await markClaim(userAddress, reward, hash, effectiveAmountStroops, liveClaims[userAddress].faucetPending?.at, tokenId)
+      void dispatchWebhookEvent(
+        "faucet.claim_completed",
+        { wallet: userAddress, reward, txHash: hash },
+        `faucet.claim_completed:${hash}`,
+      ).catch(() => undefined)
       let streakInfo: StreakInfo | undefined
       if (reward === "daily") {
         const recorded = await recordDailyClaim(userAddress)

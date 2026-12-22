@@ -1,13 +1,16 @@
+import { describe, it, vi } from "vitest"
 /**
  * phase-93: profile completeness scoring with on-chain signals — tests
- * Run: npx tsx tests/profile-completeness.test.ts
+ * Run: npx vitest run tests/profile-completeness.test.ts
  */
 import assert from "node:assert/strict"
 
-process.env.NEXT_PUBLIC_FEATURE_PHASE_93 = "1"
-process.env.FEATURE_PHASE_93 = "1"
-
 import { computeProfileCompletenessScore } from "@/lib/phase-nft-metadata-build"
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_93 = "1"
+  process.env.FEATURE_PHASE_93 = "1"
+})
 
 async function testEmptyProfileScoresZero() {
   const result = computeProfileCompletenessScore({
@@ -51,14 +54,8 @@ async function testPartialProfile() {
   console.log("✓ partial profile scores proportionally")
 }
 
-async function run() {
-  await testEmptyProfileScoresZero()
-  await testFullProfileScoresHundred()
-  await testPartialProfile()
-  console.log("\nAll profile-completeness (phase-93) tests passed.")
-}
-
-run().catch((e) => {
-  console.error(e)
-  process.exit(1)
+describe("profile-completeness", () => {
+  it("empty profile scores zero", testEmptyProfileScoresZero)
+  it("full profile scores hundred", testFullProfileScoresHundred)
+  it("partial profile", testPartialProfile)
 })

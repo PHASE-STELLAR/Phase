@@ -1,6 +1,7 @@
+import { describe, it } from "vitest"
 /**
  * Integration: OG template preservation + feature flags wiring
- * Run: npx tsx tests/og-integration.test.ts
+ * Run: npx vitest run tests/og-integration.test.ts
  */
 import assert from "node:assert/strict"
 import fs from "node:fs"
@@ -173,20 +174,13 @@ async function testPhase260DeterministicTokensAndFallback() {
   console.log("✓ phase-260 deterministic tokens, digest cache, timeout & flag-off fallback verified")
 }
 
-async function main() {
-  console.log("=== integration tests ===")
-  await testOgTemplateExists()
-  await testFeatureFlagsRegistered()
-  await testOgProfilePinHelper()
-  await testOgChamberHelper()
-  await testRouteImportsDoNotThrow()
-  await testDesignTokenWiring()
-  await testDesignTokenModule()
-  await testPhase260DeterministicTokensAndFallback()
-  console.log("=== integration all passed ===")
-}
-
-main().catch((e) => {
-  console.error("integration test failed:", e)
-  process.exit(1)
+describe("og-integration", () => {
+  it("og template exists", testOgTemplateExists)
+  it("feature flags registered", testFeatureFlagsRegistered)
+  it("og profile pin helper", testOgProfilePinHelper)
+  it("og chamber helper", testOgChamberHelper)
+  it("route imports do not throw", testRouteImportsDoNotThrow)
+  it("design token wiring", testDesignTokenWiring)
+  it("design token module", testDesignTokenModule)
+  it("phase260 deterministic tokens and fallback", testPhase260DeterministicTokensAndFallback)
 })

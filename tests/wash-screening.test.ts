@@ -1,19 +1,12 @@
+import { describe, it, afterAll, vi } from "vitest"
 /**
  * Wash-trade screening + volume exclusion (issue #230) — tests
- * Run: npx tsx tests/wash-screening.test.ts
+ * Run: npx vitest run tests/wash-screening.test.ts
  */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import path from "node:path"
+import { rmSync } from "node:fs"
 
 // Point the SQLite store at a scratch directory before anything imports it.
-const scratch = mkdtempSync(path.join(tmpdir(), "phase-wash-"))
-process.env.PHASE_DATA_DIR = scratch
-process.env.PHASE_DATA_ROOT = scratch
-process.env.PHASE_SERVER_DATA_DIR = scratch
-process.env.NEXT_PUBLIC_FEATURE_PHASE_77 = "1"
-process.env.FEATURE_PHASE_77 = "1"
 
 import {
   WASH_WINDOW_MS,
@@ -22,6 +15,15 @@ import {
   screenOfferForWash,
 } from "@/lib/wash-screening"
 import { getSecurityCounter, resetSecurityCounters } from "@/lib/security-counters"
+
+const { scratch } = vi.hoisted(() => {
+  const scratch = process.env.PHASE_SERVER_DATA_DIR as string
+  process.env.PHASE_DATA_DIR = scratch
+  process.env.PHASE_DATA_ROOT = scratch
+  process.env.NEXT_PUBLIC_FEATURE_PHASE_77 = "1"
+  process.env.FEATURE_PHASE_77 = "1"
+  return { scratch }
+})
 
 const ALICE = "GBRPYHIL2CI3WHZKYYXY5UYSZES3IQNB54GQMVWHTFXNAXN3C5GKQCVX"
 const BOB = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"
@@ -166,19 +168,16 @@ async function testCoordinatedWashLoopBlocked() {
   assert.ok(getSecurityCounter("wash_trades_flagged") > 0)
 }
 
-async function main() {
-  testFlagsDirectSelfDeal(); console.log("✓ flags a direct self-deal")
-  testSelfDealIsCaseInsensitive(); console.log("✓ self-deal detection is case-insensitive")
-  testDoesNotFlagDistinctParties(); console.log("✓ does not flag an ordinary offer")
-  await testVolumeExcludesFlaggedOffers(); console.log("✓ volume excludes wash-flagged offers")
-  await testOnlyAcceptedOffersCount(); console.log("✓ only accepted offers count toward volume")
-  await testCoordinatedWashLoopBlocked(); console.log("✓ coordinated wash loop is blocked")
-  assert.ok(WASH_WINDOW_MS > 0)
-  rmSync(scratch, { recursive: true, force: true })
-  console.log("\nAll wash-screening tests passed.")
-}
+describe("wash-screening", () => {
+  it("flags a direct self-deal", testFlagsDirectSelfDeal)
+  it("self-deal detection is case-insensitive", testSelfDealIsCaseInsensitive)
+  it("does not flag an ordinary offer", testDoesNotFlagDistinctParties)
+  it("volume excludes wash-flagged offers", testVolumeExcludesFlaggedOffers)
+  it("only accepted offers count toward volume", testOnlyAcceptedOffersCount)
+  it("coordinated wash loop is blocked", testCoordinatedWashLoopBlocked)
 
-main().catch((error) => {
-  console.error(error)
-  process.exit(1)
+  afterAll(async () => {
+    assert.ok(WASH_WINDOW_MS > 0)
+    rmSync(scratch, { recursive: true, force: true })
+  })
 })

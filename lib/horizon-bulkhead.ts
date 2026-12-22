@@ -1,3 +1,5 @@
+import { parseRetryAfter } from "@/lib/phase-transport-error"
+
 /** Shared process-local concurrency gate for Horizon/Soroban reads. */
 
 export const HORIZON_BULKHEAD_LIMIT = 5
@@ -102,6 +104,44 @@ export async function withHorizonBulkhead<T>(
     throw error
   } finally {
     release()
+  }
+}
+
+/** Longest single wait in withHorizonBackoff, whatever Retry-After says. */
+export const HORIZON_MAX_BACKOFF_MS = 30_000
+
+/** Spike 557 (phase-181): Retry-After-aware backoff for Horizon 429/503 responses. */
+export type HorizonBackoffOptions = {
+  partition?: HorizonBulkheadPartition
+  maxRetries?: number
+}
+
+export async function withHorizonBackoff<T>(
+  operation: () => Promise<T>,
+  options: HorizonBackoffOptions = {},
+): Promise<T> {
+  const maxRetries = options.maxRetries ?? 3
+  let attempt = 0
+  while (true) {
+    try {
+      return await withHorizonBulkhead(operation, { partition: options.partition })
+    } catch (error) {
+      attempt += 1
+      const status = statusOf(error)
+      if ((status === 429 || status === 503) && attempt <= maxRetries) {
+        const retryAfter =
+          (error as { response?: { headers?: { get?: (k: string) => string | null } } })
+            ?.response?.headers?.get?.("Retry-After")
+        // Spike 519: an HTTP-date Retry-After made parseFloat return NaN (an
+        // immediate hot-loop retry), and a large value held the request past
+        // the function's maxDuration. Parse both forms and cap the wait.
+        const parsed = parseRetryAfter(retryAfter)
+        const delayMs = Math.min(parsed ?? 1000 * 2 ** attempt, HORIZON_MAX_BACKOFF_MS)
+        await new Promise((resolve) => setTimeout(resolve, delayMs))
+        continue
+      }
+      throw error
+    }
   }
 }
 

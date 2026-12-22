@@ -1,5 +1,7 @@
+import { serverLog } from "@/lib/server-logger"
 import { NextRequest, NextResponse } from "next/server"
-import { isFeatureEnabled } from "@/lib/feature-flags"
+import { adminAuthorizationFailure } from "@/lib/admin-key"
+import { isPhase215Enabled } from "@/lib/webhook-subscriptions"
 import {
   createSubscription,
   listSubscriptions,
@@ -14,37 +16,25 @@ import {
  * GET  /api/admin/webhook-subscriptions - List subscriptions (secrets masked)
  * POST /api/admin/webhook-subscriptions - Create a subscription
  *
- * Flag: phase-154. Disabled routes return 404, matching the convention used
+ * Flag: phase-215 (phase-154 precursor). Disabled routes return 404, matching the convention used
  * by every other flag-gated route in this repo (see PROJECT_ARCHITECTURE.md §10).
  */
 
 export const dynamic = "force-dynamic"
 
-function validateAdminAuth(req: NextRequest): boolean {
-  const authHeader = req.headers.get("authorization")
-  const adminToken = process.env.ADMIN_API_TOKEN?.trim()
-
-  if (!adminToken) {
-    console.warn("[admin/webhook-subscriptions] ADMIN_API_TOKEN not configured")
-    return false
-  }
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return false
-  }
-  const token = authHeader.substring(7)
-  return token === adminToken
+function validateAdminAuth(req: NextRequest): NextResponse | null {
+  const failure = adminAuthorizationFailure(req)
+  return failure
+    ? NextResponse.json({ error: failure.error }, { status: failure.status })
+    : null
 }
 
 export async function GET(req: NextRequest) {
-  if (!isFeatureEnabled("phase-154")) {
+  if (!isPhase215Enabled()) {
     return NextResponse.json({ error: "Not found" }, { status: 404 })
   }
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 },
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   const subscriptions = await listSubscriptions()
   return NextResponse.json({
@@ -54,15 +44,11 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!isFeatureEnabled("phase-154")) {
+  if (!isPhase215Enabled()) {
     return NextResponse.json({ error: "Not found" }, { status: 404 })
   }
-  if (!validateAdminAuth(req)) {
-    return NextResponse.json(
-      { error: "Unauthorized - valid admin token required" },
-      { status: 401 },
-    )
-  }
+  const authFailure = validateAdminAuth(req)
+  if (authFailure) return authFailure
 
   let body: { url?: unknown; events?: unknown }
   try {

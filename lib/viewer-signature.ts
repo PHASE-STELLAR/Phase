@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { isFeatureEnabled } from "@/lib/feature-flags"
 
 export function isPhase242Enabled(): boolean {
@@ -22,10 +21,28 @@ export const MAX_SIGNAL_PAYLOAD_BYTES = 64 * 1024 // 64 KB
 /** SEP-53 fixed prefix, concatenated with the message before hashing. */
 export const SIGNATURE_PREFIX = "Stellar Signed Message:\n"
 
-/** Presentation identifier only. Authorization always requires a verified signature. */
+/**
+ * Deterministic 6-character uppercase hex digest used as the visual "holder
+ * signature" watermark in the artifact viewer, fusion chamber, and protected
+ * preview surfaces.
+ *
+ * Uses FNV-1a (32-bit) over the uppercased wallet address. The result is
+ * stable across runs for the same input, is not reversible to the wallet
+ * address, and matches the UI label format `SIG:{value}`.
+ *
+ * Returns "" for null/undefined/empty input so callers can gate on falsiness.
+ *
+ * Consistent with the SEP-53 verification path: derives from the canonical
+ * uppercased wallet string used as the `viewer` claim.
+ */
 export function viewerSignatureShort(wallet: string | null | undefined): string {
-  if (!wallet) return ""
-  return `${wallet.slice(0, 6)}…${wallet.slice(-4)}`
+  const s = (wallet ?? "").trim().toUpperCase()
+  if (!s) return ""
+  let h = 0x811c9dc5
+  for (let i = 0; i < s.length; i++) {
+    h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0
+  }
+  return h.toString(16).toUpperCase().padStart(8, "0").slice(0, 6)
 }
 
 /** Canonical payload signed/proven for a community signal. */

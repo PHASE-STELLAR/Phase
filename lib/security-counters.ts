@@ -37,11 +37,38 @@ export const PREVIEW_VERIFY_RESULTS = [
 ] as const
 
 export const WASH_FLAG_REASONS = ["self_trade", "circular", "rapid_flip", "sybil_cluster", "wash_loop"] as const
+export const PREDICTION_RESOLUTION_REASONS = [
+  "unauthorized",
+  "version_conflict",
+  "challenge_closed",
+  "self_challenge",
+  "poll_closed",
+  "duplicate_vote",
+  "poll_open",
+  "poll_tied",
+  "warehouse_unavailable",
+  "proposed",
+  "challenged",
+  "voted",
+  "resolved",
+] as const
 
 /** phase-146 decision labels; every moderation counter maps from one of these. */
 export const MODERATION_DECISIONS = ["auto_allow", "human_review", "auto_hold"] as const
 
 const PREVIEW_VERIFY_REASONS = [...PREVIEW_VERIFY_RESULTS, "malformed"] as const
+
+/** phase-132 / phase-267: closed reason set for signed referral enrollment. */
+export const REFERRAL_QUEST_REASONS = [
+  "invalid_code",
+  "sybil_rejected",
+  "version_conflict",
+  "self_referral",
+  "already_enrolled",
+  "code_already_used",
+  "referrer_cap_reached",
+  "enrolled",
+] as const
 
 export const LABEL_REJECTION_REASONS = [
   "unknown_counter",
@@ -78,19 +105,62 @@ export const PRE_CREDIT_GATE_REASONS = [
   "provider_outage",
 ] as const
 
-export const REFERRAL_QUEST_REASONS = [
-  "invalid_code",
-  "sybil_rejected",
-  "version_conflict",
-  "self_referral",
-  "already_enrolled",
-  "code_already_used",
-  "referrer_cap_reached",
-  "enrolled",
+/** Spike 517: why a profile trust bundle was served degraded or denied. */
+export const TRUST_BUNDLE_REASONS = [
+  "attestation_unavailable",
+  "attestation_mismatch",
+  "handle_recently_changed",
+  "store_unavailable",
+] as const
+
+/** Spike 518: why a forge webhook continuation did not run its pipeline. */
+export const FORGE_CONTINUATION_REASONS = [
+  "duplicate_delivery",
+  "terminal_job",
+  "lease_lost",
+  "no_image",
+  "job_missing",
+] as const
+
+/** Spike 519: closed outcome classes for API responses (never a path, wallet or status text). */
+export const API_OUTCOME_REASONS = [
+  "ok",
+  "not_modified",
+  "client_error",
+  "unauthorized",
+  "not_found",
+  "conflict",
+  "precondition_failed",
+  "payload_too_large",
+  "rate_limited",
+  "upstream_unavailable",
+  "server_error",
+] as const
+
+/** Spike 520: normalized wallet signing / submission failures. */
+export const SIGNING_FAILURE_REASONS = [
+  "user_rejected",
+  "wallet_unavailable",
+  "network_mismatch",
+  "account_mismatch",
+  "tampered_envelope",
+  "timeout",
+  "popup_blocked",
+  "simulation_failed",
+  "submit_failed",
+  "tx_failed",
+  "tx_not_found",
+  "contract_error",
+  "trust_gate_closed",
+  "unknown",
 ] as const
 
 /** Every reason code any counter may carry. */
 export const SECURITY_REASON_CODES = [
+  ...TRUST_BUNDLE_REASONS,
+  ...FORGE_CONTINUATION_REASONS,
+  ...API_OUTCOME_REASONS,
+  ...SIGNING_FAILURE_REASONS,
   ...PREVIEW_VERIFY_REASONS,
   ...WASH_FLAG_REASONS,
   ...MODERATION_DECISIONS,
@@ -98,6 +168,7 @@ export const SECURITY_REASON_CODES = [
   ...CUSTODIAN_RELEASE_REASONS,
   ...SYBIL_DECISION_REASONS,
   ...PRE_CREDIT_GATE_REASONS,
+  ...PREDICTION_RESOLUTION_REASONS,
   ...REFERRAL_QUEST_REASONS,
 ] as const
 
@@ -177,8 +248,12 @@ export const SECURITY_COUNTER_REGISTRY = {
   image_variant_generated: { surface: "ai", reasons: NO_REASONS },
   image_crop_focal_computed: { surface: "ai", reasons: NO_REASONS },
   winback_dormant_detected: { surface: "growth", reasons: NO_REASONS },
+  winback_cohort_assigned: { surface: "growth", reasons: NO_REASONS },
   winback_experiment_dispatched: { surface: "growth", reasons: NO_REASONS },
   winback_fatigue_suppressed: { surface: "growth", reasons: NO_REASONS },
+  winback_duplicate_suppressed: { surface: "growth", reasons: NO_REASONS },
+  winback_converted: { surface: "growth", reasons: NO_REASONS },
+  winback_warehouse_failed: { surface: "growth", reasons: NO_REASONS },
   referral_quest_code_issued: { surface: "growth", reasons: NO_REASONS },
   referral_quest_enrollment: { surface: "growth", reasons: REFERRAL_QUEST_REASONS },
   ve_lock_created: { surface: "governance", reasons: NO_REASONS },
@@ -220,6 +295,8 @@ export const SECURITY_COUNTER_REGISTRY = {
   prediction_market_resolved: { surface: "market", reasons: NO_REASONS },
   prediction_payout_claimed: { surface: "market", reasons: NO_REASONS },
   prediction_position_opened: { surface: "market", reasons: NO_REASONS },
+  prediction_resolution_transition: { surface: "market", reasons: ["proposed", "challenged", "voted", "resolved"] },
+  prediction_resolution_rejected: { surface: "market", reasons: ["unauthorized", "version_conflict", "challenge_closed", "self_challenge", "poll_closed", "duplicate_vote", "poll_open", "poll_tied", "warehouse_unavailable"] },
   pricing_citation_rejected: { surface: "market", reasons: NO_REASONS },
   pricing_insufficient_comps: { surface: "market", reasons: NO_REASONS },
   pricing_outcome_recorded: { surface: "market", reasons: NO_REASONS },
@@ -247,6 +324,15 @@ export const SECURITY_COUNTER_REGISTRY = {
   wc_reconnect_success: { surface: "wallet", reasons: NO_REASONS },
   wc_reconnect_failed: { surface: "wallet", reasons: NO_REASONS },
   wc_chain_mismatch_blocked: { surface: "wallet", reasons: NO_REASONS },
+  // phase-167 / 220 / 221 — closed labels for the gated integrations.
+  session_restored: { surface: "wallet", reasons: NO_REASONS },
+  relay_failover: { surface: "wallet", reasons: NO_REASONS },
+  deep_link_return: { surface: "wallet", reasons: NO_REASONS },
+  explorer_enrichment_ok: { surface: "operations", reasons: NO_REASONS },
+  explorer_enrichment_failed: { surface: "operations", reasons: NO_REASONS },
+  explorer_mainnet_link_blocked: { surface: "operations", reasons: NO_REASONS },
+  albedo_signing_blocked: { surface: "wallet", reasons: NO_REASONS },
+  albedo_version_drift: { surface: "wallet", reasons: NO_REASONS },
   xbull_connect_success: { surface: "wallet", reasons: NO_REASONS },
   xbull_sign_requested: { surface: "wallet", reasons: NO_REASONS },
   xbull_sign_success: { surface: "wallet", reasons: NO_REASONS },
@@ -284,6 +370,44 @@ export const SECURITY_COUNTER_REGISTRY = {
   db_dual_write_ok: { surface: "operations", reasons: NO_REASONS },
   db_dual_write_drift: { surface: "operations", reasons: NO_REASONS },
   db_dual_write_shed: { surface: "operations", reasons: NO_REASONS },
+  // phase-212: Postgres driver + async CAS.
+  db_postgres_driver_opened: { surface: "operations", reasons: NO_REASONS },
+  db_postgres_schema_created: { surface: "operations", reasons: NO_REASONS },
+  db_postgres_schema_dropped: { surface: "operations", reasons: NO_REASONS },
+  db_cas_applied: { surface: "operations", reasons: NO_REASONS },
+  db_cas_conflict: { surface: "operations", reasons: NO_REASONS },
+  db_pool_shed: { surface: "operations", reasons: NO_REASONS },
+  // phase-211: server-runtime log routing + freeze flush.
+  log_server_emitted: { surface: "operations", reasons: NO_REASONS },
+  log_server_flushed_on_freeze: { surface: "operations", reasons: NO_REASONS },
+  // phase-210: owner batching / sidecar mget.
+  owner_batch_loaded: { surface: "operations", reasons: NO_REASONS },
+  owner_batch_index_hit: { surface: "operations", reasons: NO_REASONS },
+  owner_batch_sidecar_mget: { surface: "operations", reasons: NO_REASONS },
+  // phase-209: JSON-RPC batch + shared cache.
+  rpc_batch_sent: { surface: "operations", reasons: NO_REASONS },
+  rpc_batch_subcall_failed: { surface: "operations", reasons: NO_REASONS },
+  rpc_shared_cache_hit: { surface: "operations", reasons: NO_REASONS },
+  rpc_shared_cache_miss: { surface: "operations", reasons: NO_REASONS },
+  rpc_shared_cache_stale: { surface: "operations", reasons: NO_REASONS },
+  // phase-201/202/204/206: closed counters, no wallet/CID labels.
+  mcp_ro_calls_ok: { surface: "operations", reasons: NO_REASONS },
+  mcp_ro_unauthenticated: { surface: "operations", reasons: NO_REASONS },
+  mcp_ro_invalid_input: { surface: "operations", reasons: NO_REASONS },
+  mcp_ro_rate_limited: { surface: "operations", reasons: NO_REASONS },
+  mcp_ro_unknown_tool: { surface: "operations", reasons: NO_REASONS },
+  legal_hold_created: { surface: "privacy", reasons: NO_REASONS },
+  legal_hold_denied: { surface: "privacy", reasons: NO_REASONS },
+  legal_hold_erasure_skipped: { surface: "privacy", reasons: NO_REASONS },
+  legal_hold_retention_skipped: { surface: "privacy", reasons: NO_REASONS },
+  audit_export_grant_issued: { surface: "privacy", reasons: NO_REASONS },
+  audit_export_grant_rejected: { surface: "privacy", reasons: NO_REASONS },
+  audit_export_completed: { surface: "privacy", reasons: NO_REASONS },
+  audit_export_rows_withheld: { surface: "privacy", reasons: NO_REASONS },
+  lore_consistency_runs: { surface: "ai", reasons: NO_REASONS },
+  lore_consistency_findings_new: { surface: "ai", reasons: NO_REASONS },
+  lore_consistency_findings_dismissed: { surface: "moderation", reasons: NO_REASONS },
+  lore_consistency_template_fallback: { surface: "ai", reasons: NO_REASONS },
   preview_isolation_violation: { surface: "deployment", reasons: NO_REASONS },
   preview_cron_blocked: { surface: "deployment", reasons: NO_REASONS },
   leaderboard_entries_ingested: { surface: "growth", reasons: NO_REASONS },
@@ -392,24 +516,20 @@ export const SECURITY_COUNTER_REGISTRY = {
   sep41_balance_read: { surface: "liquidity", reasons: NO_REASONS },
   sep41_sac_misuse_blocked: { surface: "liquidity", reasons: NO_REASONS },
   sep41_tx_proof_recorded: { surface: "liquidity", reasons: NO_REASONS },
-  bounty_claim_rejected: { surface: "growth", reasons: NO_REASONS },
-  bounty_claim_stale_snapshot: { surface: "growth", reasons: NO_REASONS },
-  bounty_claim_duplicate: { surface: "growth", reasons: NO_REASONS },
-  bounty_claim_succeeded: { surface: "growth", reasons: NO_REASONS },
-  experiment_assignment_sticky_hit: { surface: "growth", reasons: NO_REASONS },
-  experiment_assignment_created: { surface: "growth", reasons: NO_REASONS },
-  experiment_challenge_locked: { surface: "growth", reasons: NO_REASONS },
-  experiment_challenge_verified: { surface: "growth", reasons: NO_REASONS },
-  push_subscriptions_pruned: { surface: "operations", reasons: NO_REASONS },
-  push_circuit_breaker_opened: { surface: "operations", reasons: NO_REASONS },
-  push_notifications_deduped: { surface: "operations", reasons: NO_REASONS },
-  push_notifications_dispatched: { surface: "operations", reasons: NO_REASONS },
-  push_notifications_failed: { surface: "operations", reasons: NO_REASONS },
-  watchlist_price_drop_alert: { surface: "market", reasons: NO_REASONS },
-  watchlist_mutation: { surface: "market", reasons: NO_REASONS },
-  webhook_alerts_dispatched: { surface: "operations", reasons: NO_REASONS },
-  webhook_alerts_circuit_broken: { surface: "operations", reasons: NO_REASONS },
-  webhook_alerts_deduped: { surface: "operations", reasons: NO_REASONS },
+  profile_trust_bundle_served: { surface: "wallet", reasons: NO_REASONS },
+  profile_trust_bundle_degraded: { surface: "wallet", reasons: TRUST_BUNDLE_REASONS },
+  profile_trust_bundle_denied: { surface: "wallet", reasons: TRUST_BUNDLE_REASONS },
+  profile_handle_takeover_blocked: { surface: "wallet", reasons: NO_REASONS },
+  forge_continuation_completed: { surface: "ai", reasons: NO_REASONS },
+  forge_continuation_resumed: { surface: "ai", reasons: NO_REASONS },
+  forge_continuation_skipped: { surface: "ai", reasons: FORGE_CONTINUATION_REASONS },
+  forge_continuation_mint_uncertain: { surface: "ai", reasons: NO_REASONS },
+  forge_late_failure_ignored: { surface: "ai", reasons: NO_REASONS },
+  api_request_outcome: { surface: "operations", reasons: API_OUTCOME_REASONS },
+  api_retry_after_propagated: { surface: "operations", reasons: NO_REASONS },
+  wallet_sign_submitted: { surface: "wallet", reasons: NO_REASONS },
+  wallet_sign_retried: { surface: "wallet", reasons: NO_REASONS },
+  wallet_sign_failed: { surface: "wallet", reasons: SIGNING_FAILURE_REASONS },
 } as const satisfies Record<string, CounterSpec>
 
 export type SecurityCounterName = keyof typeof SECURITY_COUNTER_REGISTRY

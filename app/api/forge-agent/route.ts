@@ -1,3 +1,4 @@
+import { serverLog } from "@/lib/server-logger"
 import { NextRequest, NextResponse } from "next/server"
 import { randomUUID } from "node:crypto"
 import { warnPhaserLiqSacMismatchOnce } from "@/lib/phaser-liq-sac-warn"
@@ -19,6 +20,7 @@ import {
 import { runForgePipeline } from "@/lib/forge/pipeline"
 import { tokenContractIdForServer } from "@/lib/phase-protocol"
 import { isSettlementUsed, markSettlementUsedIfUnused } from "@/lib/settlement-store"
+import { dispatchWebhookEvent } from "@/lib/webhook-delivery"
 import {
   checkForgeQuota,
   recordForgeBillingEvent,
@@ -158,6 +160,12 @@ export async function POST(request: NextRequest) {
         { status: 409, headers: { "x-correlation-id": correlationId } },
       )
     }
+    // phase-215: emit once per settled transaction (no-op when flag is off).
+    void dispatchWebhookEvent(
+      "settle.verified",
+      { txHash: receipt, correlationId },
+      `settle.verified:${receipt}`,
+    ).catch(() => undefined)
   }
 
   if (typeof body.prompt !== "string") {
@@ -235,6 +243,7 @@ export async function POST(request: NextRequest) {
         imageStyleMode: body.imageStyleMode,
         collectionId: body.collection_id,
         lang: body.lang,
+        correlationId,
       })
 
       // Spike 615/614: meter the accepted job (idempotent by jobId) and book
@@ -278,7 +287,7 @@ export async function POST(request: NextRequest) {
       const msg = e instanceof Error ? e.message : String(e)
       if (msg === "NANO_BANANA_CORE_OVERLOAD") {
         // Fall through to synchronous pipeline
-        console.warn("[forge-agent] NanaBanana overloaded during async submit, falling back to sync")
+        serverLog.warn("[forge-agent] NanaBanana overloaded during async submit, falling back to sync")
       } else {
         return NextResponse.json(
           { success: false, error: "Fallo al enviar tarea a NanaBanana.", detail: process.env.NODE_ENV === "development" ? msg : undefined },

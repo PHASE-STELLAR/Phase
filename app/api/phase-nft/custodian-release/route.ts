@@ -20,7 +20,6 @@ import {
   fetchTokenOwnerAddress,
   fetchTokenSoulbound,
   fetchUserPhaseArtifact,
-  getGatewayHealthSnapshot,
   getTransactionResult,
   isCustodianReleaseAuthorized,
   NETWORK_PASSPHRASE,
@@ -38,12 +37,6 @@ const PHASE_PROTOCOL_CONTRACT = phaseProtocolContractIdForServer()
 // before the first transfer has landed on-chain.
 const inFlightCustodianReleases = new Set<number>()
 
-// phase-121: gateway health dashboard flag (rollback: unset NEXT_PUBLIC_FEATURE_PHASE_121)
-function isPhase121Enabled(): boolean {
-  const v = (process.env.NEXT_PUBLIC_FEATURE_PHASE_121 ?? process.env.FEATURE_PHASE_121 ?? "").trim().toLowerCase()
-  return v === "1" || v === "true" || v === "yes" || v === "on"
-}
-
 const CustodianReleaseBodySchema = z.object({
   tokenId: z.union([z.number().int().min(1), z.string().regex(/^\d+$/).transform((s) => parseInt(s, 10))]).transform((v) => (typeof v === "string" ? parseInt(v, 10) : v)).pipe(z.number().int().min(1)),
   recipientWallet: z.string().length(56).regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar address"),
@@ -54,33 +47,6 @@ type Body = {
   recipientWallet?: string
   releaseClaims?: CustodianReleaseClaims
   releaseSignature?: string
-}
-
-// phase-121: GET health dashboard (operators: which gateway is slow)
-export async function GET(request: NextRequest): Promise<NextResponse> {
-  if (!isPhase121Enabled()) {
-    return NextResponse.json({ ok: false, error: "Gateway health dashboard disabled (phase-121 flag off). Enable NEXT_PUBLIC_FEATURE_PHASE_121=1." }, { status: 404 })
-  }
-  const wantJson = request.headers.get("accept")?.includes("application/json") ?? true
-  if (!wantJson) {
-    return NextResponse.json({ ok: false, error: "Accept: application/json required" }, { status: 400 })
-  }
-  const url = new URL(request.url)
-  const sort = url.searchParams.get("sort") ?? "score"
-  const limitRaw = url.searchParams.get("limit")
-  const limit = limitRaw ? Math.max(1, Math.min(50, parseInt(limitRaw, 10) || 20)) : 20
-  if (!["score", "latency", "uptime"].includes(sort)) {
-    return NextResponse.json({ ok: false, error: "Invalid sort (score|latency|uptime)" }, { status: 400 })
-  }
-  const snapshot = getGatewayHealthSnapshot()
-  let gateways = [...snapshot.gateways]
-  if (sort === "latency") gateways.sort((a, b) => a.avgLatencyMs - b.avgLatencyMs)
-  else if (sort === "uptime") gateways.sort((a, b) => b.uptime - a.uptime)
-  gateways = gateways.slice(0, limit)
-  return NextResponse.json(
-    { ok: true, enabled: snapshot.enabled, updatedAt: snapshot.updatedAt, bestGateway: snapshot.bestGateway, worstGateway: snapshot.worstGateway, gateways },
-    { headers: { "Cache-Control": "no-store", "X-Phase-Flag": "phase-121" } },
-  )
 }
 
 /**

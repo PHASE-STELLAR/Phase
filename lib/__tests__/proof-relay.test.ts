@@ -18,6 +18,8 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "phase-proof-relay-"))
   vi.stubEnv("PHASE_SERVER_DATA_DIR", dir)
   vi.stubEnv("STELLAR_NETWORK", "testnet")
+  vi.stubEnv("PHASE_PROOF_RELAY_CONTRACT_ID", "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM")
+  vi.stubEnv("STELLAR_NETWORK_PASSPHRASE", "Test SDF Network ; September 2015")
   vi.stubEnv("FEATURE_PHASE_249", "0")
   vi.stubEnv("NEXT_PUBLIC_FEATURE_PHASE_249", "0")
   resetDbForTests()
@@ -40,7 +42,7 @@ const TESTNET_PROOF_FIXTURE: Omit<ProofSubmission, "proof_hash"> = {
     tokenId: 42,
   }),
   nonce: 1,
-  signatures: ["dGVzdG5ldF92YWxpZGF0b3Jfc2lnbmF0dXJlXzE="],
+  signatures: [{ signer: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", signature: "a".repeat(128) }],
 }
 const TESTNET_TX_HASH = "8f14e45fceea167a5a36dedd4bea25438f14e45fceea167a5a36dedd4bea2543"
 
@@ -101,7 +103,7 @@ describe("phase-249 proof-relay verification integration (#700)", () => {
     for (const call of logSpy.mock.calls) {
       const line = String(call[0])
       expect(line).not.toContain("phase_settled")
-      expect(line).not.toContain(TESTNET_PROOF_FIXTURE.signatures[0])
+      expect(line).not.toContain(TESTNET_PROOF_FIXTURE.signatures[0].signature)
     }
   })
 

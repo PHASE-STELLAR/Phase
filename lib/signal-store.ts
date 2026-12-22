@@ -1,7 +1,7 @@
-// @ts-nocheck
 import { nanoid } from "nanoid";
 import { isFeatureEnabled } from "@/lib/feature-flags";
 import { getDb } from "@/lib/sqlite-db";
+import { applySyncCas, getPrimaryCasGate, shadowCasWrite } from "@/lib/async-cas";
 import { recordSignalVersionConflict } from "@/lib/signal-version-metrics";
 import { getLatestForTarget, hiddenTargetFilterSql, isModerationTriageEnabled } from "@/lib/moderation-triage";
 
@@ -66,9 +66,11 @@ export type SignalReply = {
   media?: MediaAttachment[];
 };
 
-// Issue #36: signals & signal_replies are now backed by SQLite (indexed on
-// channel+created_at, status, author_wallet, and signal_id) instead of
-// parsing the full signals.json / signal-replies.json array on every call.
+// SQLite is the only store for signals, replies, edit history, reactions and
+// polls (indexed on channel+created_at, status, author_wallet, and signal_id).
+// There is no JSON-file path. Every read-modify-write is guarded by the row
+// `version` column, or by a BEGIN IMMEDIATE transaction where several rows
+// must change together.
 
 /**
  * Thrown when a caller's expected_version is behind the stored version. Every
@@ -209,7 +211,7 @@ export async function getSignals(
     "status != 'cancelled'",
     "(scheduled_for IS NULL OR scheduled_for <= ?)",
   ];
-  const params: unknown[] = [now];
+  const params: Array<string | number> = [now];
 
   if (isModerationEnabled()) {
     conditions.push("taken_down = 0");
@@ -344,13 +346,6 @@ export async function voteOnPoll(
   optionId: string,
   wallet: string,
 ): Promise<Signal> {
-  const db = getDb();
-  const update = db.prepare(
-    `UPDATE signals
-        SET poll_json = ?, version = ?
-      WHERE id = ? AND version = ?`,
-  );
-
   for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
     const row = getSignalRow(signalId);
     if (!row || row.type !== "poll" || !row.poll_json)
@@ -367,8 +362,16 @@ export async function voteOnPoll(
 
     const pollJson = JSON.stringify(poll);
     const nextVersion = row.version + 1;
-    const result = update.run(pollJson, nextVersion, signalId, row.version);
-    if (result.changes === 1) {
+    const update = {
+      table: "signals",
+      sql: `UPDATE signals
+              SET poll_json = ?, version = ?
+            WHERE id = ? AND version = ?`,
+      params: [pollJson, nextVersion, signalId, row.version],
+    };
+    const applied = applySyncCas(getPrimaryCasGate(), update);
+    if (applied) {
+      shadowCasWrite(update);
       return rowToSignal({ ...row, poll_json: pollJson, version: nextVersion });
     }
     // Lost the CAS: a peer committed between our read and our write.
@@ -405,13 +408,6 @@ export async function upvoteSignal(
   wallet: string,
   expectedVersion?: number,
 ): Promise<Signal> {
-  const db = getDb();
-  const update = db.prepare(
-    `UPDATE signals
-        SET upvotes_json = ?, upvote_count = ?, version = ?
-      WHERE id = ? AND version = ?`,
-  );
-
   for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
     const row = getSignalRow(id);
     if (!row) throw new Error("Signal not found");
@@ -430,14 +426,16 @@ export async function upvoteSignal(
     const upvotesJson = JSON.stringify(upvotes);
     const nextVersion = row.version + 1;
 
-    const result = update.run(
-      upvotesJson,
-      upvotes.length,
-      nextVersion,
-      id,
-      row.version,
-    );
-    if (result.changes === 1) {
+    const update = {
+      table: "signals",
+      sql: `UPDATE signals
+              SET upvotes_json = ?, upvote_count = ?, version = ?
+            WHERE id = ? AND version = ?`,
+      params: [upvotesJson, upvotes.length, nextVersion, id, row.version],
+    };
+    const applied = applySyncCas(getPrimaryCasGate(), update);
+    if (applied) {
+      shadowCasWrite(update);
       return rowToSignal({ ...row, upvotes_json: upvotesJson, version: nextVersion });
     }
     // Lost the CAS: a peer committed between our read and our write, so the

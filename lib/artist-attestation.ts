@@ -218,6 +218,10 @@ export type OnChainAttestationResult = "verified" | "not_attested" | "unavailabl
 
 const ON_CHAIN_CHECK_TIMEOUT_MS = 8_000
 const ON_CHAIN_CACHE_TTL_MS = 5 * 60 * 1000 // 5 min, per the issue's cache spec
+// Spike 517: an RPC failure is cached only briefly. Caching "unavailable" for
+// the full TTL turned a seconds-long RPC blip into five minutes of unverified
+// artists.
+const ON_CHAIN_UNAVAILABLE_TTL_MS = 15 * 1000
 const onChainCache = new Map<string, { at: number; result: OnChainAttestationResult }>()
 
 /** Read-only G address used as the simulation fee source for read calls. */
@@ -239,7 +243,10 @@ export async function checkOnChainArtistAttestation(
 
   const cached = onChainCache.get(wallet)
   const now = Date.now()
-  if (cached && now - cached.at < ON_CHAIN_CACHE_TTL_MS) return cached.result
+  if (cached) {
+    const ttl = cached.result === "unavailable" ? ON_CHAIN_UNAVAILABLE_TTL_MS : ON_CHAIN_CACHE_TTL_MS
+    if (now - cached.at < ttl) return cached.result
+  }
 
   let result: OnChainAttestationResult = "unavailable"
   try {

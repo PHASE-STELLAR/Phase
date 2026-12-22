@@ -4,15 +4,34 @@ version = "0.1.0"
 edition = "2021"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-soroban-sdk = "20"
-soroban-spec = "20"
+soroban-sdk = "22.0.0"
+soroban-spec = "22.0.0"
+
+[dev-dependencies]
+soroban-sdk = { version = "22.0.0", features = ["testutils"] }
 
 [profile.release]
 opt-level = "z"
 overflow-checks = true
-lto = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
 codegen-units = 1
-strip = true
+lto = true
+
+[package.metadata.phase_cadence]
+wasm_target = "wasm32-unknown-unknown"
+soroban_sdk_major = 22
+soroban_abi_version = 22000
+stellar_cli_version = "23.0.0"
+protocol_version = 22
+interface = "contractspecv0"
+role = "explorer-metadata"
+repository = "https://github.com/PHASE-STELLAR/Phase"
+sep = "SEP-0047"
+contract_name = "PHASE Explorer Metadata"
+contract_version = "0.1.0"

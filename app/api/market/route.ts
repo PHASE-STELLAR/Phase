@@ -1,3 +1,4 @@
+import { serverLog } from "@/lib/server-logger"
 import { NextRequest, NextResponse } from "next/server"
 import { StrKey } from "@stellar/stellar-sdk"
 import { getListings, createListing, isPhase140Enabled, denoteListingInPool } from "@/lib/market-store"
@@ -71,8 +72,12 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  // phase-216: surface signed license metadata per listing (empty when off).
+  const { attachLicenseMetadata } = await import("@/lib/license-revocation")
+  const listingsWithLicense = await attachLicenseMetadata(listings)
+
   return NextResponse.json(
-    { listings, ...(poolPrice ? { pool_price: poolPrice } : {}) },
+    { listings: listingsWithLicense, ...(poolPrice ? { pool_price: poolPrice } : {}) },
     poolStale ? { headers: { "X-Phase-Pool-Stale": "1" } } : undefined,
   )
 }
@@ -184,7 +189,7 @@ export async function POST(request: NextRequest) {
       const band = getSuggestionBand(suggestionId)
       if (band) price_warning = priceWarningFor(price_phaselq, band, body.lang === "es" ? "es" : "en")
     } catch (error) {
-      console.warn("[phase-143] suggestion outcome not recorded:", error)
+      serverLog.warn("[phase-143] suggestion outcome not recorded:", error)
     }
   }
 

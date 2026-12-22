@@ -42,6 +42,8 @@ Feature flags follow the pattern `NEXT_PUBLIC_FEATURE_*` / `FEATURE_*` and accep
 | `NEXT_PUBLIC_PHASER_LIQ_TOKEN_CONTRACT` |  | Client PHASELQ token contract override. |
 | `NEXT_PUBLIC_PHASE_PROTOCOL_ID` |  | PHASE protocol (NFT) contract. |
 | `PHASE_PROTOCOL_ID` |  | Server alias for the PHASE protocol contract. |
+| `PHASE_EXPLORER_METADATA_CONTRACT_ID` |  | Soroban explorer metadata contract read by the explorer API. |
+| `PHASE_PROOF_RELAY_CONTRACT_ID` |  | Soroban proof relay contract used for signed proof verification. |
 | `NEXT_PUBLIC_CLASSIC_LIQ_ASSET_CODE` |  | Classic PHASELQ asset code. |
 | `CLASSIC_LIQ_ASSET_CODE` |  | Server classic asset code. |
 | `NEXT_PUBLIC_CLASSIC_LIQ_ISSUER` |  | Classic PHASELQ issuer account. |
@@ -62,6 +64,7 @@ Feature flags follow the pattern `NEXT_PUBLIC_FEATURE_*` / `FEATURE_*` and accep
 | `CLASSIC_LIQ_ISSUER_SECRET` | **secret** | Classic PHASELQ issuer signer. |
 | `PHASE_MINT_DISTRIBUTOR_SECRET` | **secret** | Mint distributor signer. |
 | `SEP10_SERVER_SECRET` | **secret** | SEP-10 web-auth server signing key. |
+| `PHASE_PROOF_RELAY_RELAYER_SECRET` | **secret** | Relayer account that submits proof relay transactions. |
 
 ## access
 
@@ -196,6 +199,8 @@ Feature flags follow the pattern `NEXT_PUBLIC_FEATURE_*` / `FEATURE_*` and accep
 | `PHASE_EXPERIMENT_SALT` | **secret** | Salt for experiment bucketing. |
 | `PHASE_KILL_SWITCH_FLAGS` |  | Comma-separated feature flags forced off. |
 | `ALBEDO_SUNSET_MODE` |  | Albedo sunset mode. |
+| `PHASE_EXPLORER_ALLOW_MAINNET` |  | Explicit opt-in for mainnet Stellar Expert links (phase-220). |
+| `PHASE_PROOF_WALLET_SECRET` | **secret** | Testnet key used only by the phase-182 proof harness. |
 | `SYBIL_CAUTION_MAX` |  | Sybil score above which a wallet is cautioned. |
 | `SYBIL_SUSPECT_MAX` |  | Sybil score above which a wallet is suspect. |
 | `NEXT_PUBLIC_SYBIL_CAUTION_MAX` |  | Client copy of SYBIL_CAUTION_MAX. |

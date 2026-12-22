@@ -284,200 +284,91 @@ fn bond_challenge_slash_compensates_and_rejection_forfeits_stake() {
     let _ = &f.admin;
 }
 
-// ── Soulbound, Delegation(token_id), and Rental Fee Split ───────────────────
+mod init_guard {
+    use super::super::*;
+    use soroban_sdk::testutils::Address as _;
+    use soroban_sdk::{BytesN, Env};
 
-#[test]
-fn soulbound_blocks_transfer_transfer_from_and_approve() {
-    let f = setup();
-    let creator = Address::generate(&f.env);
-    let holder = Address::generate(&f.env);
-    let recipient = Address::generate(&f.env);
-    let operator = Address::generate(&f.env);
-    let (_, token_id) = mint_nft(&f, &creator, &holder);
+    fn setup() -> (Env, PhaseProtocolClient<'static>, Address, Address, Address) {
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = env.register(PhaseProtocol, ());
+        let client = PhaseProtocolClient::new(&env, &id);
+        let admin = Address::generate(&env);
+        let token = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        (env, client, admin, token, treasury)
+    }
 
-    f.client.approve_for_all(&holder, &operator, &100u32);
-    f.client.set_soulbound(&holder, &token_id, &true);
-    assert!(f.client.is_soulbound(&token_id));
+    #[test]
+    fn initialize_succeeds_once() {
+        let (_env, client, admin, token, treasury) = setup();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
+    }
 
-    // Non-admin cannot unset soulbound.
-    assert_eq!(
-        f.client.try_set_soulbound(&holder, &token_id, &false),
-        Err(Ok(PhaseError::TokenSoulbound))
-    );
+    #[test]
+    fn second_initialize_reverts_with_already_initialized() {
+        let (env, client, admin, token, treasury) = setup();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
 
-    // Transfer, transfer_phase_nft, transfer_from, and approve all fail with TokenSoulbound.
-    assert_eq!(
-        f.client.try_transfer(&holder, &recipient, &token_id),
-        Err(Ok(PhaseError::TokenSoulbound))
-    );
-    assert_eq!(
-        f.client.try_transfer_phase_nft(&holder, &recipient, &token_id),
-        Err(Ok(PhaseError::TokenSoulbound))
-    );
-    assert_eq!(
-        f.client.try_transfer_from(&operator, &holder, &recipient, &token_id),
-        Err(Ok(PhaseError::TokenSoulbound))
-    );
-    assert_eq!(
-        f.client.try_approve(&holder, &recipient, &token_id, &100u32),
-        Err(Ok(PhaseError::TokenSoulbound))
-    );
-    // Self-transfer ping (from == to) remains safe no-op; ownership stays with holder.
-    f.client.transfer(&holder, &holder, &token_id);
-    assert_eq!(f.client.owner_of(&(token_id as u32)), holder);
+        let attacker = Address::generate(&env);
+        let evil_token = Address::generate(&env);
+        let res = client.try_initialize(&attacker, &evil_token, &1i128, &attacker);
+        assert_eq!(res, Err(Ok(PhaseError::AlreadyInitialized)));
+    }
 
-    let usage_delegate = Address::generate(&f.env);
-    let next_delegate = Address::generate(&f.env);
-    f.client.delegate_token(&holder, &usage_delegate, &token_id, &100u32);
-    f.client.transfer_from(&usage_delegate, &holder, &next_delegate, &token_id);
-    assert_eq!(f.client.owner_of(&(token_id as u32)), holder);
-    assert!(f.client.is_delegated(&token_id, &next_delegate));
+    #[test]
+    fn second_initialize_same_args_also_reverts() {
+        let (_env, client, admin, token, treasury) = setup();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
+        let res = client.try_initialize(&admin, &token, &1_000i128, &treasury);
+        assert_eq!(res, Err(Ok(PhaseError::AlreadyInitialized)));
+    }
 
-    // Collection-level soulbound auto-marks new mints.
-    let sb_cid = f.client.create_collection(
-        &creator,
-        &String::from_str(&f.env, "SoulboundBadges"),
-        &10_000_000i128,
-        &String::from_str(&f.env, "ipfs://sb"),
-    );
-    f.client.set_collection_soulbound(&creator, &sb_cid, &true);
-    assert!(f.client.is_collection_soulbound(&sb_cid));
-    let fan2 = Address::generate(&f.env);
-    fund(&f, &fan2, 20_000_000);
-    let sb_tok = f.client.initiate_phase(&fan2, &f.liq, &sb_cid);
-    assert!(f.client.is_soulbound(&sb_tok));
-    assert_eq!(
-        f.client.try_transfer(&fan2, &recipient, &sb_tok),
-        Err(Ok(PhaseError::TokenSoulbound))
-    );
-}
+    #[test]
+    fn reinit_does_not_change_admin_or_state() {
+        let (env, client, admin, token, treasury) = setup();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
+        let attacker = Address::generate(&env);
+        let _ = client.try_initialize(&attacker, &token, &1i128, &attacker);
 
-#[test]
-fn delegation_reuses_operator_for_all_expires_lazily_and_transfers_without_ownership_move() {
-    let f = setup();
-    let creator = Address::generate(&f.env);
-    let owner = Address::generate(&f.env);
-    let operator = Address::generate(&f.env);
-    let delegate_a = Address::generate(&f.env);
-    let delegate_b = Address::generate(&f.env);
-    let (_, token_id) = mint_nft(&f, &creator, &owner);
+        let stored: Address = env.as_contract(&client.address, || {
+            env.storage().instance().get(&symbol_short!("Admin")).unwrap()
+        });
+        assert_eq!(stored, admin);
+        let req: i128 = env.as_contract(&client.address, || {
+            env.storage().persistent().get(&DataKey::RequiredAmount).unwrap()
+        });
+        assert_eq!(req, 1_000i128);
+    }
 
-    f.env.ledger().with_mut(|l| l.sequence_number = 10);
+    #[test]
+    fn initialize_blocked_on_pre_guard_deployment_state() {
+        // Simula un contrato desplegado antes del guard: Admin presente, sin flag Initialized.
+        let (env, client, admin, token, treasury) = setup();
+        env.as_contract(&client.address, || {
+            env.storage().instance().set(&symbol_short!("Admin"), &admin);
+        });
+        let res = client.try_initialize(&admin, &token, &1i128, &treasury);
+        assert_eq!(res, Err(Ok(PhaseError::AlreadyInitialized)));
+    }
 
-    // Unauthorized caller cannot delegate.
-    assert_eq!(
-        f.client.try_delegate_token(&operator, &delegate_a, &token_id, &50u32),
-        Err(Ok(PhaseError::UnauthorizedApprover))
-    );
+    #[test]
+    fn upgrade_requires_admin_auth() {
+        let env = Env::default();
+        let id = env.register(PhaseProtocol, ());
+        let client = PhaseProtocolClient::new(&env, &id);
+        let admin = Address::generate(&env);
+        let token = Address::generate(&env);
+        let treasury = Address::generate(&env);
 
-    // OperatorForAll empowers operator to delegate token_id.
-    f.client.approve_for_all(&owner, &operator, &100u32);
-    f.client.delegate_token(&owner, &operator, &token_id, &50u32);
-    assert!(f.client.is_delegated(&token_id, &operator));
-    assert_eq!(f.client.effective_holder(&token_id), operator);
-    assert_eq!(f.client.owner_of(&(token_id as u32)), owner);
+        env.mock_all_auths();
+        client.initialize(&admin, &token, &1_000i128, &treasury);
 
-    // transfer_from by an active delegate who is also an SEP-50 operator only moves usage rights.
-    f.client.transfer_from(&operator, &owner, &delegate_b, &token_id);
-    assert_eq!(f.client.owner_of(&(token_id as u32)), owner);
-    assert_eq!(f.client.balance(&owner), 1);
-    assert_eq!(f.client.balance(&delegate_b), 0);
-    assert_eq!(f.client.token_of_owner_by_index(&owner, &0u32), Some(token_id));
-    assert!(f.client.is_delegated(&token_id, &delegate_b));
-    assert!(!f.client.is_delegated(&token_id, &operator));
-
-    // Past ledger is rejected with InvalidDelegation.
-    assert_eq!(
-        f.client.try_delegate_token(&owner, &delegate_a, &token_id, &5u32),
-        Err(Ok(PhaseError::InvalidDelegation))
-    );
-
-    // Lazy expiry once ledger advances past live_until_ledger (50).
-    f.env.ledger().with_mut(|l| l.sequence_number = 51);
-    assert_eq!(f.client.get_delegation(&token_id), None);
-    assert_eq!(f.client.effective_holder(&token_id), owner);
-    assert_eq!(
-        f.client.try_transfer_from(&delegate_b, &owner, &delegate_a, &token_id),
-        Err(Ok(PhaseError::NotApproved))
-    );
-
-    // 0 = explicit revoke.
-    f.client.delegate_token(&owner, &delegate_a, &token_id, &80u32);
-    assert!(f.client.is_delegated(&token_id, &delegate_a));
-    f.client.delegate_token(&owner, &delegate_a, &token_id, &0u32);
-    assert_eq!(f.client.get_delegation(&token_id), None);
-
-    // A standard owner transfer clears an active non-rental delegation.
-    f.client.delegate_token(&owner, &delegate_a, &token_id, &80u32);
-    f.client.transfer(&owner, &delegate_b, &token_id);
-    assert_eq!(f.client.owner_of(&(token_id as u32)), delegate_b);
-    assert_eq!(f.client.get_delegation(&token_id), None);
-}
-
-#[test]
-fn rental_fee_split_handles_dust_blocks_self_deal_and_double_rent() {
-    let f = setup();
-    let creator = Address::generate(&f.env);
-    let owner = Address::generate(&f.env);
-    let renter = Address::generate(&f.env);
-    let other = Address::generate(&f.env);
-    let (_, token_id) = mint_nft(&f, &creator, &owner);
-
-    f.env.ledger().with_mut(|l| l.sequence_number = 20);
-    // Odd amount exercises dust rule: 1_003 stroops -> 5% treasury = 50, 5% creator = 50, owner = 903.
-    let rental_amount: i128 = 1_003;
-    fund(&f, &renter, 10_000);
-
-    // Self-deal & zero amount blocked.
-    assert_eq!(
-        f.client.try_rent_token(&owner, &token_id, &60u32, &rental_amount),
-        Err(Ok(PhaseError::RentalSelfDeal))
-    );
-    assert_eq!(
-        f.client.try_rent_token(&renter, &token_id, &60u32, &0i128),
-        Err(Ok(PhaseError::InvalidRentalAmount))
-    );
-    assert_eq!(
-        f.client.try_rent_token(&renter, &token_id, &60_020u32, &rental_amount),
-        Err(Ok(PhaseError::InvalidDelegation))
-    );
-
-    let owner_before = bal(&f, &f.liq, &owner);
-    let creator_before = bal(&f, &f.liq, &creator);
-    let treasury_before = bal(&f, &f.liq, &f.treasury);
-    let contract_before = bal(&f, &f.liq, &f.client.address);
-
-    f.client.rent_token(&renter, &token_id, &60u32, &rental_amount);
-
-    let treasury_got = bal(&f, &f.liq, &f.treasury) - treasury_before;
-    let creator_got = bal(&f, &f.liq, &creator) - creator_before;
-    let owner_got = bal(&f, &f.liq, &owner) - owner_before;
-    assert_eq!(treasury_got, 50);
-    assert_eq!(creator_got, 50);
-    assert_eq!(owner_got, 903);
-    assert_eq!(treasury_got + creator_got + owner_got, rental_amount);
-    assert_eq!(bal(&f, &f.liq, &f.client.address), contract_before);
-
-    // Active rental blocks double-rent & owner early revocation.
-    assert_eq!(
-        f.client.try_rent_token(&other, &token_id, &70u32, &rental_amount),
-        Err(Ok(PhaseError::AlreadyDelegated))
-    );
-    assert_eq!(
-        f.client.try_delegate_token(&owner, &other, &token_id, &0u32),
-        Err(Ok(PhaseError::AlreadyDelegated))
-    );
-
-    // Ownership transfer preserves active rental delegation.
-    f.client.transfer(&owner, &other, &token_id);
-    assert_eq!(f.client.owner_of(&(token_id as u32)), other);
-    assert!(f.client.is_delegated(&token_id, &renter));
-    assert_eq!(f.client.effective_holder(&token_id), renter);
-
-    let max_amount_share = rental_fee_share(i128::MAX, RENTAL_TREASURY_BP);
-    assert_eq!(
-        max_amount_share,
-        (i128::MAX / RENTAL_BPS_DENOM) * RENTAL_TREASURY_BP
-            + ((i128::MAX % RENTAL_BPS_DENOM) * RENTAL_TREASURY_BP) / RENTAL_BPS_DENOM
-    );
+        // Sin auths mockeadas: la llamada debe fallar por falta de autorización del admin.
+        env.set_auths(&[]);
+        let hash = BytesN::from_array(&env, &[7u8; 32]);
+        let res = client.try_upgrade(&hash);
+        assert!(res.is_err());
+    }
 }

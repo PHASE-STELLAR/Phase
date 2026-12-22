@@ -39,11 +39,15 @@ const FILES = {
   x402DeadLetter: "x402-dead-letter.json",
   generationJobs: "generation-jobs.json",
   generationDlq: "generation-dlq.json",
+  profileHandleHolds: "profile-handle-holds.json",
   winbackExperiments: "winback-experiments.json",
   webhookSubscriptions: "webhook-subscriptions.json",
   authSessions: "auth-sessions.json",
   ageDeclarations: "age-declarations.json",
   licenseAttestations: "license-attestations.json",
+  licenseAudit: "license-audit.json",
+  rumEvents: "rum-events.json",
+  webhookDeliveries: "webhook-deliveries.json",
   termsConsents: "terms-consents.json",
   legalDocuments: "legal-documents.json",
   legalHolds: "legal-holds.json",
@@ -64,6 +68,7 @@ const FILES = {
   bountyClaimLedger: "bounty-claim-ledger.json",
   pushEventDedupe: "push-event-dedupe.json",
   fractionalListings: "fractional-listings.json",
+  ownerIndex: "owner-index.json",
 } as const
 
 

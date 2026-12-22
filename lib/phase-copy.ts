@@ -244,6 +244,34 @@ const PHASE_HOST_CONTRACT_ERRORS_EN: readonly string[] = [
   "That PHASE NFT id does not exist (NftNotFound).",
   "You are not the on-chain owner of that NFT (NotNftOwner).",
   "Cannot transfer a PHASE NFT to yourself (SelfTransfer).",
+  "Not authorized to approve or transfer this NFT (UnauthorizedApprover).",
+  "This transfer is not approved for the caller (NotApproved).",
+  "Invalid approval request (InvalidApproval).",
+  "The owner's NFT list is out of sync (InvalidOwnerTokenList).",
+  // 18..39: economy errors (no copy yet; fall through to the unknown template).
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "The protocol is already initialized; re-initialization is rejected (AlreadyInitialized).",
 ]
 
 const PHASE_HOST_CONTRACT_ERRORS_ES: readonly string[] = [
@@ -261,6 +289,34 @@ const PHASE_HOST_CONTRACT_ERRORS_ES: readonly string[] = [
   "Ese id de NFT PHASE no existe (NftNotFound).",
   "No sos el dueño on-chain de ese NFT (NotNftOwner).",
   "No podés transferir un NFT PHASE a vos mismo (SelfTransfer).",
+  "No estás autorizado para aprobar o transferir este NFT (UnauthorizedApprover).",
+  "Esta transferencia no está aprobada para quien llama (NotApproved).",
+  "Solicitud de aprobación inválida (InvalidApproval).",
+  "La lista de NFT del titular está desincronizada (InvalidOwnerTokenList).",
+  // 18..39: economy errors (no copy yet; fall through to the unknown template).
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "El protocolo ya está inicializado; se rechaza la re-inicialización (AlreadyInitialized).",
 ]
 
 const PHASE_HOST_CONTRACT_UNKNOWN_EN =
@@ -306,6 +362,23 @@ export type IntegrationCopy = {
   screeningUnavailable: string
 }
 
+export type WalletResilienceCopy = {
+  /** Shown while polling wallet status (spinner label). */
+  connecting: string
+  /** Shown when wallet connection drops unexpectedly. */
+  disconnected: string
+  /** Shown when trustline check is in-flight. */
+  checkingTrustline: string
+  /** Shown when trustline is confirmed absent and user must add it. */
+  trustlineRequired: string
+  /** Shown when faucet bootstrap is in-flight. */
+  bootstrapping: string
+  /** Shown after a 429 from Horizon; `{seconds}` is replaced at render time. */
+  horizon429: string
+  /** Shown after a 409 version-conflict; prompts user to retry. */
+  versionConflict: string
+}
+
 export const phaseCopy: Record<
   AppLang,
   {
@@ -314,6 +387,8 @@ export const phaseCopy: Record<
       string
     >
     profileCompleteness: Record<"progressHint" | "staleProfile" | "invalidAvatar", string>
+    /** CAP-27 / SEP-0029 Classic payment destination errors (keyed by `ClassicDestinationError.code`). */
+    classicDestination: Record<"INVALID_DESTINATION" | "MEMO_REQUIRED" | "MEMO_INVALID", string>
     toastQueue: Record<"biometricGateClosed", string>
     integrations: IntegrationCopy
     /** Spike 574 (phase-182): classic PHASELQ/XLM pool + Soroswap surface. */
@@ -471,6 +546,45 @@ export const phaseCopy: Record<
       textPlaceholder: string
     }
     imageValidation: ImageUriValidationMessages
+    /** phase-290 — wallet resilience + trustline unification + faucet bootstrap (Spike 537). */
+    walletResilience: WalletResilienceCopy
+    /** phase-220/221/167/182 — copy for the four gated integration surfaces. */
+    gatedIntegrations: {
+      explorer: {
+        label: string
+        viewOnExpert: string
+        enrichmentTitle: string
+        enrichmentLoading: string
+        enrichmentUnavailable: string
+        enrichmentStatus: string
+        enrichmentLedger: string
+        rawHash: string
+        mainnetFenced: string
+      }
+      pool: {
+        title: string
+        quoteReady: string
+        quoteStale: string
+        routerDrift: string
+        signInWallet: string
+        unavailable: string
+      }
+      albedo: {
+        parityFreeze: string
+        retired: string
+        changeWallet: string
+        signBlocked: string
+      }
+      walletconnect: {
+        title: string
+        connectedVia: string
+        openWallet: string
+        reconnect: string
+        reconnecting: string
+        sessionRestored: string
+        chainMismatch: string
+      }
+    }
     forge: {
       exit: string
       title: string
@@ -943,6 +1057,11 @@ export const phaseCopy: Record<
       narrative: "Narrative",
       generated: "Generated",
     },
+    classicDestination: {
+      INVALID_DESTINATION: "[ ERROR: INVALID_DESTINATION ] Use a Stellar G... account or a muxed M... address.",
+      MEMO_REQUIRED: "[ ERROR: MEMO_REQUIRED ] The destination account requires a memo (SEP-0029). Add the memo your exchange gave you or use its muxed M... address.",
+      MEMO_INVALID: "[ ERROR: MEMO_INVALID ] Text memos are limited to 28 bytes; ID memos must be an unsigned 64-bit integer.",
+    },
     profileCompleteness: {
       progressHint: "Profile completeness: {score}%",
       staleProfile: "This profile changed elsewhere. Refresh and retry.",
@@ -1017,6 +1136,15 @@ export const phaseCopy: Record<
       "kycRequired": "Identity verification is required for this amount.",
       "sanctionsBlocked": "This wallet cannot use this service.",
       "screeningUnavailable": "Screening is unavailable. Try again later."
+    },
+    walletResilience: {
+      connecting: "Connecting wallet…",
+      disconnected: "Wallet disconnected. Please reconnect.",
+      checkingTrustline: "Checking trustline…",
+      trustlineRequired: "Add the PHASELQ trustline to continue.",
+      bootstrapping: "Funding your testnet wallet…",
+      horizon429: "Horizon rate limit hit. Retrying in {seconds} s.",
+      versionConflict: "Your session is out of date. Refreshing…",
     },
     nav: {
       home: "← Home",
@@ -1170,6 +1298,43 @@ export const phaseCopy: Record<
       quotes: "Image URL cannot contain \" or \\ (on-chain JSON).",
       mustHttpsOrIpfs: "On-chain image must be https://… or ipfs://…",
       ipfsCidShort: "Invalid ipfs:// URI (CID too short).",
+    },
+    gatedIntegrations: {
+      explorer: {
+        label: "Explorer",
+        viewOnExpert: "View on Stellar Expert ↗",
+        enrichmentTitle: "Transaction metadata",
+        enrichmentLoading: "Loading metadata…",
+        enrichmentUnavailable: "Metadata unavailable — showing the raw hash",
+        enrichmentStatus: "Status",
+        enrichmentLedger: "Ledger",
+        rawHash: "Raw hash",
+        mainnetFenced: "Mainnet explorer links are disabled on this deployment",
+      },
+      pool: {
+        title: "Liquidity pools",
+        quoteReady: "Quote ready — sign in your wallet",
+        quoteStale: "Quote expired — request a new one",
+        routerDrift: "Router address drift detected — swapping is disabled",
+        signInWallet: "Sign in wallet",
+        unavailable: "Pool routes are unavailable on this deployment",
+      },
+      albedo: {
+        parityFreeze:
+          "Albedo is in parity-freeze: existing flows keep working, but no new integrations are added.",
+        retired: "Albedo has been retired on PHASE. Connect Freighter, Ledger or WalletConnect to sign.",
+        changeWallet: "Change wallet",
+        signBlocked: "Albedo signing is disabled. Connect Freighter, Ledger or WalletConnect to continue.",
+      },
+      walletconnect: {
+        title: "WalletConnect v2",
+        connectedVia: "Connected via {peer}",
+        openWallet: "Open {peer}",
+        reconnect: "Reconnect relay",
+        reconnecting: "Reconnecting…",
+        sessionRestored: "Session restored",
+        chainMismatch: "Wrong network — switch to Stellar testnet before signing",
+      },
     },
     forge: {
       exit: "◄ Exit",
@@ -1844,6 +2009,11 @@ export const phaseCopy: Record<
       narrative: "Narrativa",
       generated: "Generado",
     },
+    classicDestination: {
+      INVALID_DESTINATION: "[ ERROR: DESTINO_INVÁLIDO ] Usá una cuenta Stellar G... o una dirección muxed M....",
+      MEMO_REQUIRED: "[ ERROR: MEMO_REQUERIDO ] La cuenta destino exige un memo (SEP-0029). Agregá el memo que te dio el exchange o usá su dirección muxed M....",
+      MEMO_INVALID: "[ ERROR: MEMO_INVÁLIDO ] El memo de texto admite hasta 28 bytes; el memo ID debe ser un entero de 64 bits sin signo.",
+    },
     profileCompleteness: {
       progressHint: "Perfil completado: {score}%",
       staleProfile: "Este perfil cambió en otro lugar. Actualizá y reintentá.",
@@ -1918,6 +2088,15 @@ export const phaseCopy: Record<
       "kycRequired": "Este monto requiere verificación de identidad.",
       "sanctionsBlocked": "Esta billetera no puede usar este servicio.",
       "screeningUnavailable": "Verificación no disponible. Reintentá más tarde."
+    },
+    walletResilience: {
+      connecting: "Conectando billetera…",
+      disconnected: "Billetera desconectada. Reconectá para continuar.",
+      checkingTrustline: "Verificando trustline…",
+      trustlineRequired: "Añadí el trustline de PHASELQ para continuar.",
+      bootstrapping: "Financiando tu billetera de testnet…",
+      horizon429: "Límite de Horizon alcanzado. Reintentando en {seconds} s.",
+      versionConflict: "Tu sesión está desactualizada. Actualizando…",
     },
     nav: {
       home: "← Inicio",
@@ -2071,6 +2250,43 @@ export const phaseCopy: Record<
       quotes: "La URL de imagen no puede contener \" ni \\ (JSON on-chain).",
       mustHttpsOrIpfs: "La imagen on-chain debe ser https://… o ipfs://…",
       ipfsCidShort: "URI ipfs:// inválida (CID demasiado corto).",
+    },
+    gatedIntegrations: {
+      explorer: {
+        label: "Explorador",
+        viewOnExpert: "Ver en Stellar Expert ↗",
+        enrichmentTitle: "Metadatos de transacción",
+        enrichmentLoading: "Cargando metadatos…",
+        enrichmentUnavailable: "Metadatos no disponibles — se muestra el hash sin procesar",
+        enrichmentStatus: "Estado",
+        enrichmentLedger: "Ledger",
+        rawHash: "Hash sin procesar",
+        mainnetFenced: "Los enlaces a mainnet están deshabilitados en este despliegue",
+      },
+      pool: {
+        title: "Pools de liquidez",
+        quoteReady: "Cotización lista — firmá en tu wallet",
+        quoteStale: "La cotización expiró — pedí una nueva",
+        routerDrift: "Cambio de dirección del router detectado — los swaps están deshabilitados",
+        signInWallet: "Firmar en wallet",
+        unavailable: "Las rutas de pool no están disponibles en este despliegue",
+      },
+      albedo: {
+        parityFreeze:
+          "Albedo está en congelación de paridad: los flujos actuales siguen funcionando, pero no se agregan integraciones nuevas.",
+        retired: "Albedo fue retirado de PHASE. Conectá Freighter, Ledger o WalletConnect para firmar.",
+        changeWallet: "Cambiar wallet",
+        signBlocked: "La firma con Albedo está deshabilitada. Conectá Freighter, Ledger o WalletConnect para continuar.",
+      },
+      walletconnect: {
+        title: "WalletConnect v2",
+        connectedVia: "Conectado vía {peer}",
+        openWallet: "Abrir {peer}",
+        reconnect: "Reconectar relay",
+        reconnecting: "Reconectando…",
+        sessionRestored: "Sesión restaurada",
+        chainMismatch: "Red incorrecta — cambiá a Stellar testnet antes de firmar",
+      },
     },
     forge: {
       exit: "◄ Salir",
@@ -2737,6 +2953,43 @@ export const phaseCopy: Record<
  */
 export const SUPPORTED_LANGS = ["en", "es"] as const satisfies readonly AppLang[]
 
+export const PREDICTION_RESOLUTION_COPY: Record<AppLang, {
+  open: string
+  proposed: string
+  challenged: string
+  resolved: string
+  challengeWindow: string
+  pollOpen: string
+  pollClosed: string
+  evidenceLabel: string
+}> = {
+  en: {
+    open: "Resolution is open",
+    proposed: "Creator proposed an outcome; challenge window is open",
+    challenged: "Resolution challenged; community poll is open",
+    resolved: "Resolution finalized",
+    challengeWindow: "Challenge window",
+    pollOpen: "Community resolution poll is open",
+    pollClosed: "Community resolution poll is closed",
+    evidenceLabel: "Challenge evidence",
+  },
+  es: {
+    open: "La resolución está abierta",
+    proposed: "El creador propuso un resultado; el período de disputa está abierto",
+    challenged: "Resolución disputada; la votación comunitaria está abierta",
+    resolved: "Resolución finalizada",
+    challengeWindow: "Período de disputa",
+    pollOpen: "La votación comunitaria de resolución está abierta",
+    pollClosed: "La votación comunitaria de resolución está cerrada",
+    evidenceLabel: "Evidencia de disputa",
+  },
+}
+
+export function pickPredictionResolutionCopy(lang: unknown) {
+  const safeLang = lang === "es" ? "es" : "en"
+  return PREDICTION_RESOLUTION_COPY[safeLang]
+}
+
 export function pickCopy(lang: unknown) {
   const safeLang: AppLang =
     typeof lang === "string" && (SUPPORTED_LANGS as readonly string[]).includes(lang)
@@ -2763,4 +3016,117 @@ export function forgeQuotaErrorMessage(locale: "en" | "es" = "en"): string {
   return locale === "es"
     ? phaseCopyEs.forge.errors.forgeQuotaExceeded
     : phaseCopyEn.forge.errors.forgeQuotaExceeded
+}
+
+/**
+ * phase-214 — localized messages for transport descriptors. Kept alongside
+ * `pickCopy` so every user-facing string still flows through this module.
+ * Keys are the stable `userMessageKey`s from the phase-161/214 taxonomy.
+ */
+export const PHASE_TRANSPORT_ERROR_COPY: Record<AppLang, Record<string, string>> = {
+  en: {
+    "phase.error.transport_rate_limited": "The network is rate-limiting requests. Please wait a moment and retry.",
+    "phase.error.transport_upstream_5xx": "The Stellar network is temporarily unavailable. Please retry shortly.",
+    "phase.error.transport_timeout": "The network took too long to respond. Please retry.",
+    "phase.error.transport_network_unreachable": "Could not reach the network. Check your connection and retry.",
+  },
+  es: {
+    "phase.error.transport_rate_limited": "La red está limitando las solicitudes. Esperá un momento y reintentá.",
+    "phase.error.transport_upstream_5xx": "La red de Stellar no está disponible temporalmente. Reintentá en breve.",
+    "phase.error.transport_timeout": "La red tardó demasiado en responder. Reintentá.",
+    "phase.error.transport_network_unreachable": "No se pudo alcanzar la red. Revisá tu conexión y reintentá.",
+  },
+}
+
+export function pickTransportErrorCopy(lang: unknown, userMessageKey: string): string | null {
+  const safeLang: AppLang =
+    typeof lang === "string" && (SUPPORTED_LANGS as readonly string[]).includes(lang)
+      ? (lang as AppLang)
+      : "en"
+  return PHASE_TRANSPORT_ERROR_COPY[safeLang][userMessageKey] ?? null
+}
+
+/** phase-215 — copy for the admin webhook subscriber / redelivery panel. */
+/** Spike 520 / phase-294: user copy for each signing outcome code. */
+export const PHASE_SIGNING_COPY: Record<AppLang, Record<string, string>> = {
+  en: {
+    pending: "Your transaction was sent but is not confirmed yet. Do not sign again before {time}; it may still go through.",
+    user_rejected: "You rejected the transaction in your wallet.",
+    wallet_unavailable: "No wallet is reachable. Connect or unlock your wallet and try again.",
+    network_mismatch: "Your wallet is on a different Stellar network than PHASE. Switch it to the app's network and try again.",
+    account_mismatch: "The connected wallet is not the account this transaction was built for. Reconnect and try again.",
+    tampered_envelope: "The wallet returned a different transaction than the one PHASE built. Nothing was sent.",
+    timeout: "The transaction expired before it was signed or sent. Start again and sign within a few minutes.",
+    popup_blocked: "Your browser blocked the wallet window. Allow pop-ups for this site and try again.",
+    simulation_failed: "The transaction could not be prepared. Try again in a moment.",
+    submit_failed: "The network did not accept the transaction. Try again in a moment.",
+    tx_failed: "The transaction failed on the ledger.",
+    tx_not_found: "The transaction was not included before it expired. It is safe to try again.",
+    contract_error: "The PHASE contract rejected the transaction (error #{code}).",
+    trust_gate_closed: "[ ERROR: BIOMETRIC_TRUST_GATE_CLOSED ]",
+    unknown: "Signing failed. Try again.",
+  },
+  es: {
+    pending: "Tu transacción se envió pero todavía no está confirmada. No firmes otra vez antes de {time}; aún puede completarse.",
+    user_rejected: "Rechazaste la transacción en tu wallet.",
+    wallet_unavailable: "No hay wallet disponible. Conectá o desbloqueá tu wallet y volvé a intentar.",
+    network_mismatch: "Tu wallet está en otra red de Stellar que PHASE. Cambiala a la red de la app y volvé a intentar.",
+    account_mismatch: "La wallet conectada no es la cuenta para la que se armó esta transacción. Reconectá y volvé a intentar.",
+    tampered_envelope: "La wallet devolvió una transacción distinta de la que armó PHASE. No se envió nada.",
+    timeout: "La transacción expiró antes de firmarse o enviarse. Empezá de nuevo y firmá en pocos minutos.",
+    popup_blocked: "El navegador bloqueó la ventana de la wallet. Permití ventanas emergentes para este sitio y volvé a intentar.",
+    simulation_failed: "No se pudo preparar la transacción. Volvé a intentar en un momento.",
+    submit_failed: "La red no aceptó la transacción. Volvé a intentar en un momento.",
+    tx_failed: "La transacción falló en el ledger.",
+    tx_not_found: "La transacción no se incluyó antes de expirar. Podés volver a intentar.",
+    contract_error: "El contrato PHASE rechazó la transacción (error #{code}).",
+    trust_gate_closed: "[ ERROR: BIOMETRIC_TRUST_GATE_CLOSED ]",
+    unknown: "La firma falló. Volvé a intentar.",
+  },
+}
+
+export function pickSigningCopy(lang: unknown, code: string): string {
+  const table = PHASE_SIGNING_COPY[lang === "es" ? "es" : "en"]
+  return table[code] ?? table.unknown
+}
+
+export const PHASE_ADMIN_WEBHOOK_COPY: Record<AppLang, Record<string, string>> = {
+  en: {
+    title: "Webhook subscribers",
+    tokenLabel: "Admin token",
+    load: "Load",
+    disabled: "Webhook subscriptions are disabled (flag off).",
+    noSubscriptions: "No subscriptions configured.",
+    events: "Events",
+    endpoint: "Endpoint",
+    status: "Status",
+    deliveries: "Delivery log",
+    redeliver: "Redeliver",
+    redelivered: "Event redelivered.",
+    failed: "Action failed.",
+    emptyLog: "No deliveries recorded yet.",
+  },
+  es: {
+    title: "Suscriptores de webhook",
+    tokenLabel: "Token de administrador",
+    load: "Cargar",
+    disabled: "Las suscripciones de webhook están desactivadas (flag apagado).",
+    noSubscriptions: "No hay suscripciones configuradas.",
+    events: "Eventos",
+    endpoint: "Endpoint",
+    status: "Estado",
+    deliveries: "Registro de entregas",
+    redeliver: "Reenviar",
+    redelivered: "Evento reenviado.",
+    failed: "La acción falló.",
+    emptyLog: "Todavía no hay entregas registradas.",
+  },
+}
+
+export function pickAdminWebhooksCopy(lang: unknown, key: string): string {
+  const safeLang: AppLang =
+    typeof lang === "string" && (SUPPORTED_LANGS as readonly string[]).includes(lang)
+      ? (lang as AppLang)
+      : "en"
+  return PHASE_ADMIN_WEBHOOK_COPY[safeLang][key] ?? PHASE_ADMIN_WEBHOOK_COPY.en[key] ?? key
 }
