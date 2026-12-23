@@ -8,6 +8,10 @@ import {
 } from "@/lib/phase-protocol"
 import { resolveForgeRequiredAmountStroops } from "@/lib/experiments"
 import { isDecimalAmountParsingEnabled, meetsRequiredStroops } from "@/lib/decimal-amount"
+import { isFeatureEnabled } from "@/lib/feature-flags"
+import { getPhaseProtocolFacilitatorFromChain, getSecureX402InvoiceFromChain } from "@/lib/phase-protocol"
+import { normalizeX402Invoice, signX402InvoiceAsFacilitator } from "@/lib/x402-protocol"
+import { quarantineX402Attempt } from "@/lib/x402-quarantine"
 
 export const dynamic = 'force-dynamic'
 
@@ -120,6 +124,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (isFeatureEnabled("phase-373")) return authorizeCanonicalInvoice(request)
   if (!localShimEnabled()) {
     return NextResponse.json({ error: "x402 local shim disabled" }, { status: 503 })
   }
@@ -159,6 +164,39 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     )
   }
+}
+
+async function authorizeCanonicalInvoice(request: NextRequest): Promise<NextResponse> {
+  let body: { invoice?: unknown }
+  try { body = await request.json() as { invoice?: unknown } } catch {
+    return NextResponse.json({ authorized: false, code: "MALFORMED_ENVELOPE" }, { status: 400 })
+  }
+  const normalized = normalizeX402Invoice(body.invoice)
+  if (!normalized.ok || normalized.invoice.invoiceKind !== "official") {
+    try { await quarantineX402Attempt(normalized.ok ? "invalid_invoice" : normalized.reason, body) } catch { /* rejection stands */ }
+    return NextResponse.json({ authorized: false, code: "INVALID_INVOICE" }, { status: 422 })
+  }
+  const invoice = normalized.invoice
+  const invoiceNumber = Number(invoice.invoiceId.slice(4))
+  const stored = await getSecureX402InvoiceFromChain(invoiceNumber)
+  if (!stored || stored.state !== 0 || stored.invoiceId !== invoiceNumber || stored.amount !== invoice.amount
+    || stored.token !== invoice.token || stored.payer !== invoice.payer || stored.collection !== invoice.collection
+    || stored.expiresAt !== invoice.expiresAt) {
+    const reason = stored && stored.expiresAt <= Math.floor(Date.now() / 1000) ? "expired_invoice" : "invalid_invoice"
+    try { await quarantineX402Attempt(reason, body) } catch { /* rejection stands */ }
+    return NextResponse.json({ authorized: false, code: reason.toUpperCase() }, { status: 409 })
+  }
+  const configuredFacilitator = await getPhaseProtocolFacilitatorFromChain()
+  const secret = process.env.X402_FACILITATOR_SECRET?.trim()
+  if (!configuredFacilitator || !secret) return NextResponse.json({ authorized: false, code: "FACILITATOR_UNAVAILABLE" }, { status: 503 })
+  let signed: ReturnType<typeof signX402InvoiceAsFacilitator>
+  try { signed = signX402InvoiceAsFacilitator(invoice, secret) } catch {
+    return NextResponse.json({ authorized: false, code: "FACILITATOR_UNAVAILABLE" }, { status: 503 })
+  }
+  if (signed.publicKey !== configuredFacilitator) {
+    return NextResponse.json({ authorized: false, code: "FACILITATOR_KEY_MISMATCH" }, { status: 503 })
+  }
+  return NextResponse.json({ authorized: true, state: "authorized", invoiceId: invoice.invoiceId, signature: signed.signature, expiresAt: invoice.expiresAt }, { status: 200 })
 }
 
 // ── Spike 674 note: 402 challenge amounts stay REQUIRED_AMOUNT-based; per-payee fan-out is
