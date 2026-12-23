@@ -220,24 +220,29 @@ A stale value throws `VersionConflictError`, which the API maps to `409`.
 |---|---|
 | `GET /api/signals/[id]` | Returns `ETag: "<version>"`. |
 | `POST /api/signals/[id]` | Optional `If-Match: "<version>"`. Stale value → `409` with `current_version` and the fresh `ETag`. |
-| `POST /api/signals/[id]/replies` | Optional `parent_version: <int>`. Stale value → `409` with `current_version`. |
+| `POST /api/signals/[id]/replies` | Required `parent_version: <int>`. Missing → `428`; stale value → `409` with `current_version`. |
 | `PATCH /api/signals/[id]` | `If-Match` required (phase-82). Stale value → `409` with `current_version` and the fresh `ETag`. |
 | `PUT /api/signals/[id]` | `If-Match` required. Full replacement of `title` **and** `body`, so a revision is never half-applied. Stale value → `409` with `current_version` and the fresh `ETag`. |
+| `GET /api/signals/[id]/history?since=<version>&limit=<n>` | Paginated edit history and word diffs; limit is 1–100, default 50. The next page starts at `next_since`; diffs retain the next snapshot across page boundaries. |
 | `GET /api/signals/[id]/crdt` | Collaborative draft (phase-141). Optional `?state_vector=` returns only the operations that client lacks. |
 | `POST /api/signals/[id]/crdt` | Collaborative draft (phase-141). Merges a base64 Yjs update. Never touches `signals`. |
 
-`If-Match` and `parent_version` are optional on the upvote and reply paths, so
-clients that omit them keep last-writer-wins behaviour. Conflicts emit the
+`If-Match` remains optional on upvotes for compatibility. Reply creation
+requires `parent_version`; the client also signs and sends the reply timestamp,
+so the server can verify the exact payload. Conflicts emit the
 `signals.version_conflict` log event.
 
 Rows written before the column existed are normalized to `1` by an idempotent
 migration in `getDb()`.
 
-**Cross-instance behaviour.** Unlike a per-process lock, the version guard and
-WAL transactions hold across processes, so two Vercel instances sharing the
-database file no longer interleave destructively. `lib/__tests__/signal-store-concurrency.test.ts`
-drives this directly with a second `DatabaseSync` handle committing between one
-connection's read and its write.
+**Cross-instance behaviour.** Version guards and SQLite transactions protect
+writers that share the same database file. Vercel instances using isolated
+`/tmp` files do not share that state; this repository has no production Postgres
+signal adapter yet. Therefore local SQLite concurrency tests prove the locking
+invariant for a shared file, but do not prove multi-instance Vercel durability.
+The production rollout remains blocked on a shared durable database and an
+async store boundary. `lib/__tests__/signal-store-concurrency.test.ts` exercises
+independent SQLite handles against one file.
 
 **Committed lore is not a CRDT.** Signals are versioned, not collaboratively
 edited: an author's edit takes a pre-edit snapshot into `signal_versions` and
@@ -251,8 +256,14 @@ texts (`lib/__tests__/signal-crdt-benchmark.test.ts`):
 
 | Strategy | Preserved | Outcome |
 |---|---|---|
-| `version` + CAS | 1/50 | 1 committed, 49 rejected `409`, text clobbered |
+| last-writer-wins baseline | 1/50 | 49 accepted edits silently overwritten |
+| `version` + CAS | 1/50 | 1 committed, 49 rejected `409`; no silent lost writes |
 | Yjs CRDT draft | 50/50 | 50 updates folded into one snapshot, 0 rejected |
+
+This deterministic workload makes all 50 writers submit from the same base;
+its LWW loss rate is 98%, not a universal 40%. Real loss rates depend on request
+overlap and read/write timing. The benchmark reports the measured result rather
+than hard-coding the issue's 40% estimate.
 
 The two therefore compose instead of competing. CRDTs merge *concurrent
 proposals*; they cannot decide which text is authoritative, and they cannot write
@@ -285,10 +296,11 @@ polls while the panel is open.
 **Metrics.** `lib/signal-version-metrics.ts` keeps process-local counters for
 `signal_version_conflicts` (split by `edit` / `put` / `upvote` / `reply` / `vote`, and
 flagged separately when a CAS retry was attempted) plus `signal_crdt_merges`,
-`signal_crdt_concurrent_merges` and commit outcomes. The store is the only place
+`signal_crdt_concurrent_merges`, commit outcomes, and cumulative
+`crdt_merge_latency_ms` with `crdt_merge_latency_samples`. The store is the only place
 that increments them, so a rejected CAS is counted once no matter how many layers
 observe it. The counters are aggregate only — no signal id, wallet, or text ever
-reaches a metric label.
+reaches a metric label. They are per process and are not a fleet-wide aggregate.
 
 ### 5.4 Shared JSON sidecar store layer
 

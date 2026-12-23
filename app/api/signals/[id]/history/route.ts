@@ -16,14 +16,32 @@ export async function GET(
     return api.json({ error: "Edit history disabled (phase-82 flag off)" }, { status: 404, event: "signals.history.disabled" })
   }
 
+  const rawSince = request.nextUrl.searchParams.get("since")
+  const rawLimit = request.nextUrl.searchParams.get("limit")
+  const since = rawSince === null ? 0 : Number(rawSince)
+  const limit = rawLimit === null ? 50 : Number(rawLimit)
+  if (!Number.isInteger(since) || since < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+    return api.json(
+      { error: "since must be a non-negative version and limit must be between 1 and 100" },
+      { status: 400, event: "signals.history.invalid_pagination" },
+    )
+  }
+
   try {
-    const history = await getSignalEditHistory(id)
+    const history = await getSignalEditHistory(id, { sinceVersion: since, limit })
     if (!history) {
       return api.json({ error: "Signal not found" }, { status: 404, event: "signals.history.signal_missing", metadata: { signal_id: id } })
     }
     return api.json(
-      { signalId: id, versions: history.versions, diffs: history.diffs },
-      { event: "signals.history.loaded", metadata: { signal_id: id, version_count: history.versions.length } },
+      {
+        signalId: id,
+        versions: history.versions,
+        diffs: history.diffs,
+        has_more: history.hasMore,
+        next_since: history.nextSince,
+        current_version: history.currentVersion,
+      },
+      { event: "signals.history.loaded", metadata: { signal_id: id, version_count: history.versions.length, has_more: history.hasMore } },
     )
   } catch (error) {
     return api.errorJson(error, 500, "signals.history.load_failed")

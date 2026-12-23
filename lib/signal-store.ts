@@ -4,6 +4,7 @@ import { isFeatureEnabled } from "@/lib/feature-flags";
 import { getDb } from "@/lib/sqlite-db";
 import { recordSignalVersionConflict } from "@/lib/signal-version-metrics";
 import { getLatestForTarget, hiddenTargetFilterSql, isModerationTriageEnabled } from "@/lib/moderation-triage";
+import type { DatabaseSync } from "node:sqlite";
 
 export type MediaAttachment = {
   ipfs_cid: string;
@@ -1319,26 +1320,49 @@ export type SignalVersionDiffEntry = {
 /** Full history plus a word-diff between every consecutive pair of snapshots, and from the latest snapshot to the live signal. */
 export async function getSignalEditHistory(
   signal_id: string,
-): Promise<{ signal: Signal; versions: SignalVersion[]; diffs: SignalVersionDiffEntry[] } | null> {
+  options: { sinceVersion?: number; limit?: number } = {},
+): Promise<{
+  signal: Signal
+  versions: SignalVersion[]
+  diffs: SignalVersionDiffEntry[]
+  hasMore: boolean
+  nextSince: number
+  currentVersion: number
+} | null> {
   const signal = await getSignal(signal_id);
   if (!signal) return null;
-  const versions = await getSignalVersionHistory(signal_id);
+  const sinceVersion = Math.max(0, Math.floor(options.sinceVersion ?? 0));
+  const limit = Math.max(1, Math.min(100, Math.floor(options.limit ?? 50)));
+  const rows = getDb()
+    .prepare("SELECT * FROM signal_versions WHERE signal_id = ? AND version > ? ORDER BY version ASC LIMIT ?")
+    .all(signal_id, sinceVersion, limit + 1) as SignalVersionRow[];
+  const hasMore = rows.length > limit;
+  const versions = rows.slice(0, limit).map(rowToSignalVersion);
+  const lookahead = hasMore ? rowToSignalVersion(rows[limit]!) : undefined;
+  const diffVersions = lookahead ? [...versions, lookahead] : versions;
 
   const diffs: SignalVersionDiffEntry[] = [];
   for (let i = 0; i < versions.length; i++) {
     const from = versions[i]!;
-    const to = versions[i + 1];
+    const to = diffVersions[i + 1];
     diffs.push({
       from_version: from.version,
       to_version: to ? to.version : "current",
       edited_by: (to ?? { edited_by: signal.author_wallet }).edited_by,
-      edited_at: to ? to.edited_at : versions[versions.length - 1]!.edited_at,
+      edited_at: to ? to.edited_at : from.edited_at,
       title_diff: diffWords(from.title, to ? to.title : signal.title),
       body_diff: diffWords(from.body, to ? to.body : signal.body),
     });
   }
 
-  return { signal, versions, diffs };
+  return {
+    signal,
+    versions,
+    diffs,
+    hasMore,
+    nextSince: versions.at(-1)?.version ?? sinceVersion,
+    currentVersion: signal.version,
+  };
 }
 
 // ── Issue #101 (phase-83): emoji-reaction aggregation with rate limits ─────
@@ -1431,6 +1455,7 @@ export async function toggleSignalReaction(
   signal_id: string,
   wallet: string,
   emoji: string,
+  opts: { conn?: DatabaseSync } = {},
 ): Promise<{ toggled: "added" | "removed"; summary: SignalReactionSummary }> {
   if (!isPhase83Enabled()) throw new SignalReactionError("FLAG_DISABLED", "phase-83 disabled");
   if (!(REACTION_EMOJI as readonly string[]).includes(emoji)) {
@@ -1444,20 +1469,27 @@ export async function toggleSignalReaction(
   const rl = consumeReactionRateLimit(wallet, now);
   if (!rl.allowed) throw new SignalReactionError("RATE_LIMITED", "Too many reactions, slow down", rl.retryAfterMs);
 
-  const db = getDb();
-  const existing = db
-    .prepare("SELECT id FROM signal_reactions WHERE signal_id = ? AND wallet = ? AND emoji = ?")
-    .get(signal_id, wallet, emoji) as { id: string } | undefined;
-
+  const db = opts.conn ?? getDb();
   let toggled: "added" | "removed";
-  if (existing) {
-    db.prepare("DELETE FROM signal_reactions WHERE id = ?").run(existing.id);
-    toggled = "removed";
-  } else {
-    db.prepare(
-      "INSERT INTO signal_reactions (id, signal_id, wallet, emoji, created_at) VALUES (?, ?, ?, ?, ?)",
-    ).run(nanoid(10), signal_id, wallet, emoji, now);
-    toggled = "added";
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const existing = db
+      .prepare("SELECT id FROM signal_reactions WHERE signal_id = ? AND wallet = ? AND emoji = ?")
+      .get(signal_id, wallet, emoji) as { id: string } | undefined;
+
+    if (existing) {
+      db.prepare("DELETE FROM signal_reactions WHERE id = ?").run(existing.id);
+      toggled = "removed";
+    } else {
+      db.prepare(
+        "INSERT INTO signal_reactions (id, signal_id, wallet, emoji, created_at) VALUES (?, ?, ?, ?, ?)",
+      ).run(nanoid(10), signal_id, wallet, emoji, now);
+      toggled = "added";
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
   }
 
   const summary = await getSignalReactionSummary(signal_id, wallet);

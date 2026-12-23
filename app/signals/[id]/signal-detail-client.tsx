@@ -131,8 +131,8 @@ export function SignalDetailClient({
         body: JSON.stringify({
           body: replyBodyTrimmed,
           wallet: address,
-          // TODO: replace provisional signature with Freighter signMessage when available
-          signature: address,
+          signature,
+          timestamp,
           parent_version: signalVersion,
         }),
       })

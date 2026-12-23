@@ -13,8 +13,8 @@ import { recordSignalCrdtDivergence } from "@/lib/signal-version-metrics"
  * (a diff against this replica's own state vector, not the whole document) is
  * folded back in. Peers are picked up by a short poll, standing in for the
  * `y-websocket` provider the issue originally proposed: a serverless function
- * cannot hold a socket open. The measurements behind that trade-off are in
- * `docs/spikes/207-signal-crdt-benchmark.md`.
+ * cannot hold a socket open. The executable benchmark is in
+ * `lib/__tests__/signal-crdt-benchmark.test.ts`.
  *
  * The Yjs-dependent module is loaded with `await import()` *after* the flag
  * check, so a project with phase-141 off never downloads Yjs at all.
@@ -92,6 +92,7 @@ export function useSignalCRDT(
   const stateVectorRef = useRef<string | null>(null)
   const versionRef = useRef(initialVersion)
   const queueRef = useRef<Array<{ update: SignalLoreUpdate }>>([])
+  const flushPromiseRef = useRef<Promise<boolean> | null>(null)
   const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const bootRef = useRef<string | null>(null)
@@ -137,44 +138,53 @@ export function useSignalCRDT(
     [signalId, applyDraft],
   )
 
-  const flush = useCallback(async () => {
-    const crdt = crdtRef.current
-    if (!crdt || queueRef.current.length === 0) return
-    const queued = queueRef.current
-    queueRef.current = []
-    setPending(0)
+  const flush = useCallback((): Promise<boolean> => {
+    if (flushPromiseRef.current) return flushPromiseRef.current
 
-    for (const item of queued) {
-      try {
-        const res = await fetch(`/api/signals/${signalId}/crdt`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            update: item.update,
-            wallet,
-            state_vector: stateVectorRef.current,
-          }),
-        })
-        const data = (await res.json().catch(() => ({}))) as DraftResponse
-        if (!res.ok) {
-          // Requeue rather than drop: Yjs updates are idempotent, so resending
-          // is safe, whereas discarding would lose the keystroke.
+    const run = async (): Promise<boolean> => {
+      if (!crdtRef.current) return false
+      while (queueRef.current.length > 0) {
+        const item = queueRef.current.shift()!
+        setPending(queueRef.current.length + 1)
+        try {
+          const res = await fetch(`/api/signals/${signalId}/crdt`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              update: item.update,
+              wallet,
+              state_vector: stateVectorRef.current,
+            }),
+          })
+          const data = (await res.json().catch(() => ({}))) as DraftResponse
+          if (!res.ok) {
+            // Requeue rather than drop: Yjs updates are idempotent, so resending
+            // is safe, whereas discarding would lose the keystroke.
+            queueRef.current.unshift(item)
+            setPending(queueRef.current.length)
+            setStatus("offline")
+            setError(data.error ?? "Push failed")
+            return false
+          }
+          applyDraft(data)
+          setPending(queueRef.current.length)
+          setStatus("synced")
+          setError(null)
+        } catch {
           queueRef.current.unshift(item)
           setPending(queueRef.current.length)
           setStatus("offline")
-          setError(data.error ?? "Push failed")
-          return
+          return false
         }
-        applyDraft(data)
-        setStatus("synced")
-        setError(null)
-      } catch {
-        queueRef.current.unshift(item)
-        setPending(queueRef.current.length)
-        setStatus("offline")
-        return
       }
+      return true
     }
+
+    const promise = run().finally(() => {
+      if (flushPromiseRef.current === promise) flushPromiseRef.current = null
+    })
+    flushPromiseRef.current = promise
+    return promise
   }, [signalId, wallet, applyDraft])
 
   useEffect(() => {
@@ -226,8 +236,11 @@ export function useSignalCRDT(
     const doc = docRef.current
     if (!crdt || !doc) return { ok: false, status: 0, error: "Draft not ready" }
     if (!wallet) return { ok: false, status: 401, error: "Connect a wallet to commit" }
-    // Never commit a revision the server has not seen all of.
-    if (queueRef.current.length > 0) await flush()
+    // Never commit a revision the server has not seen all of. `flush()` also
+    // joins an in-flight flush, rather than only checking the local queue.
+    if (!(await flush())) {
+      return { ok: false, status: 503, error: "Draft updates are not synced" }
+    }
     const rendered = crdt.readSignalLore(doc)
     try {
       const res = await fetch(`/api/signals/${signalId}`, {
