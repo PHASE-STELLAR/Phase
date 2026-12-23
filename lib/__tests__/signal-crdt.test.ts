@@ -34,6 +34,7 @@ import {
 import {
   getSignalVersionMetric,
   recordSignalCrdtCommit,
+  recordSignalCrdtMerge,
   recordSignalVersionConflict,
   resetSignalVersionMetrics,
   snapshotSignalVersionMetrics,
@@ -427,6 +428,17 @@ describe("issue #207 signal_version_conflicts metric", () => {
     expect(snapshot.signal_crdt_commits_conflicted).toBe(2);
     expect(snapshot.crdtCommitsByOutcome.conflicted).toBe(2);
   });
+
+  it("tracks cumulative CRDT merge latency with a bounded sample count", () => {
+    recordSignalCrdtMerge(true, 2.5)
+    recordSignalCrdtMerge(false, 1.25)
+    recordSignalCrdtMerge(false, Number.NaN)
+
+    const snapshot = snapshotSignalVersionMetrics()
+    expect(snapshot.crdt_merge_latency_ms).toBe(3.75)
+    expect(snapshot.crdt_merge_latency_samples).toBe(2)
+    expect(snapshot.signal_crdt_merges).toBe(3)
+  })
 
   it("resets to zero", () => {
     recordSignalVersionConflict("reply");

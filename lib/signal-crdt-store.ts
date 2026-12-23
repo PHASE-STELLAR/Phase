@@ -237,6 +237,7 @@ export async function mergeSignalLoreUpdate(
 
   // No awaits below this line: the transaction must not be interleaved.
   const now = Date.now();
+  const startedAt = performance.now();
   conn.exec("BEGIN IMMEDIATE");
   try {
     const row = ensureDocRow(conn, signalId, now);
@@ -278,7 +279,7 @@ export async function mergeSignalLoreUpdate(
     }
 
     conn.exec("COMMIT");
-    recordSignalCrdtMerge(concurrent);
+    recordSignalCrdtMerge(concurrent, performance.now() - startedAt);
     return {
       draft: toDraft(
         conn,

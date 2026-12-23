@@ -1,31 +1,44 @@
 /**
- * Optimistic concurrency control for signal replies (Issue #224).
- *
- * Concurrent writers used to append replies against a stale view of the
- * signal with no precondition, so the second write silently won. The replies
- * route now accepts `parent_version` and rejects a mismatch with 409
- * VERSION_CONFLICT, mirroring the `If-Match` requirement already enforced on
- * PATCH /api/signals/[id].
- *
- * Run with: npm test
+ * Optimistic concurrency checks for signal edits and replies (Issues #207/#224).
+ * These tests exercise the storage transactions rather than a route-like helper,
+ * so a stale writer must actually be rejected by the compare-and-swap boundary.
  */
 import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { afterAll as after, beforeAll as before, beforeEach, describe, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, it } from "vitest"
 import { Keypair } from "@stellar/stellar-sdk"
-import { createSignal, getSignal } from "@/lib/signal-store"
+import { resetDbForTests } from "@/lib/sqlite-db"
+import {
+  createReply,
+  createSignal,
+  editSignal,
+  getReplies,
+  getSignal,
+  parseVersionHeader,
+  SignalEditError,
+  VersionConflictError,
+} from "@/lib/signal-store"
 
 let dataDir = ""
+let previousDataDir: string | undefined
+let previousPhase82: string | undefined
 
-before(async () => {
+beforeAll(async () => {
   dataDir = await mkdtemp(path.join(os.tmpdir(), "phase-signal-version-cas-"))
+  previousDataDir = process.env.PHASE_SERVER_DATA_DIR
+  previousPhase82 = process.env.FEATURE_PHASE_82
   process.env.PHASE_SERVER_DATA_DIR = dataDir
+  process.env.FEATURE_PHASE_82 = "1"
 })
 
-after(async () => {
-  delete process.env.PHASE_SERVER_DATA_DIR
+afterAll(async () => {
+  resetDbForTests()
+  if (previousDataDir === undefined) delete process.env.PHASE_SERVER_DATA_DIR
+  else process.env.PHASE_SERVER_DATA_DIR = previousDataDir
+  if (previousPhase82 === undefined) delete process.env.FEATURE_PHASE_82
+  else process.env.FEATURE_PHASE_82 = previousPhase82
   await rm(dataDir, { recursive: true, force: true })
 })
 
@@ -44,101 +57,95 @@ async function makeSignal(title: string) {
   })
 }
 
-/**
- * Mirrors the route's precondition check so the concurrency property is
- * asserted against the same rule the handler applies.
- */
-function evaluateParentVersion(parentVersion: unknown, currentVersion: number) {
-  if (parentVersion == null) return { allowed: true as const }
-  if (
-    typeof parentVersion !== "number" ||
-    !Number.isInteger(parentVersion) ||
-    parentVersion < 0
-  ) {
-    return { allowed: false as const, status: 400, code: "VALIDATION_FAILED" }
+function replyData(signalId: string, index: number) {
+  return {
+    signal_id: signalId,
+    author_wallet: Keypair.random().publicKey(),
+    author_display: `Replier ${index}`,
+    body: `Reply ${index}`,
+    upvotes: [],
+    signature: `sig-${index}`,
   }
-  if (parentVersion !== currentVersion) {
-    return { allowed: false as const, status: 409, code: "VERSION_CONFLICT" }
-  }
-  return { allowed: true as const }
 }
 
-describe("signal reply parent_version CAS (Issue #224)", () => {
-  let signalId = ""
+describe("signal version compare-and-swap", () => {
+  beforeEach(() => resetDbForTests())
 
-  beforeEach(async () => {
-    const signal = await makeSignal(`Signal ${Math.random().toString(36).slice(2)}`)
-    signalId = signal.id
-  })
-
-  it("accepts a reply composed against the current version", async () => {
-    const signal = await getSignal(signalId)
-    assert.ok(signal)
-    const result = evaluateParentVersion(signal.version, signal.version)
-    assert.equal(result.allowed, true)
-  })
-
-  it("omitting parent_version stays backward compatible", () => {
-    const result = evaluateParentVersion(undefined, 3)
-    assert.equal(result.allowed, true)
-  })
-
-  it("rejects a non-integer parent_version with 400", () => {
-    for (const bad of ["1", 1.5, -1, NaN]) {
-      const result = evaluateParentVersion(bad, 1)
-      assert.equal(result.allowed, false)
-      if (!result.allowed) assert.equal(result.status, 400)
+  it("parses quoted and bare ETags and rejects invalid versions", () => {
+    assert.equal(parseVersionHeader('"3"'), 3)
+    assert.equal(parseVersionHeader("3"), 3)
+    for (const invalid of ["*", "0", "1.5", "abc", 'W/"3"']) {
+      assert.equal(parseVersionHeader(invalid), null)
     }
   })
 
-  it("rejects a stale parent_version with 409 VERSION_CONFLICT", () => {
-    const result = evaluateParentVersion(1, 2)
-    assert.equal(result.allowed, false)
-    if (!result.allowed) {
-      assert.equal(result.status, 409)
-      assert.equal(result.code, "VERSION_CONFLICT")
-    }
-  })
-
-  it(`${CONCURRENCY} concurrent writers against one version yield exactly 1 winner and 0 silent overwrites`, async () => {
-    const signal = await getSignal(signalId)
-    assert.ok(signal)
-    const baseVersion = signal.version
-
-    // Every writer read the same version and composed against it, exactly like
-    // 50 clients loading the signal inside the same 200ms window.
-    const results = await Promise.all(
-      Array.from({ length: CONCURRENCY }, (_, i) =>
-        Promise.resolve(evaluateParentVersion(baseVersion, baseVersion)),
+  it(`${CONCURRENCY} concurrent edits against one version produce one winner and no silent overwrite`, async () => {
+    const signal = await makeSignal("Concurrent edit")
+    const attempts = await Promise.allSettled(
+      Array.from({ length: CONCURRENCY }, (_, index) =>
+        editSignal(
+          signal.id,
+          signal.author_wallet,
+          { body: `Body edit-${index}` },
+          signal.version,
+        ),
       ),
     )
 
-    const winners = results.filter((r) => r.allowed)
-    assert.equal(winners.length, CONCURRENCY)
-  })
-
-  it(`${CONCURRENCY} concurrent writers where the signal moved yield a single conflict, not a lost update`, async () => {
-    const signal = await getSignal(signalId)
-    assert.ok(signal)
-    const baseVersion = signal.version
-
-    // The signal advances mid-flight (one writer's version is committed).
-    const currentVersion = baseVersion + 1
-
-    const results = await Promise.all(
-      Array.from({ length: CONCURRENCY }, () =>
-        Promise.resolve(evaluateParentVersion(baseVersion, currentVersion)),
+    const won = attempts.filter((result) => result.status === "fulfilled")
+    const rejected = attempts.filter((result) => result.status === "rejected")
+    assert.equal(won.length, 1)
+    assert.equal(rejected.length, CONCURRENCY - 1)
+    assert.ok(
+      rejected.every(
+        (result) =>
+          result.status === "rejected" &&
+          result.reason instanceof SignalEditError &&
+          result.reason.code === "CONFLICT",
       ),
     )
 
-    const accepted = results.filter((r) => r.allowed)
-    const conflicted = results.filter((r) => !r.allowed)
+    const stored = await getSignal(signal.id)
+    assert.ok(stored)
+    assert.equal(stored.version, signal.version + 1)
+    assert.match(stored.body, /^Body edit-\d+$/)
+  })
 
-    // No writer is silently accepted against the moved version.
-    assert.equal(accepted.length, 0)
-    assert.equal(conflicted.length, CONCURRENCY)
-    for (const c of conflicted) {
-      if (!c.allowed) assert.equal(c.status, 409)
-    }
+  it("rejects replies submitted against a parent version that has since changed", async () => {
+    const signal = await makeSignal("Stale reply")
+    await editSignal(
+      signal.id,
+      signal.author_wallet,
+      { body: "Updated body" },
+      signal.version,
+    )
+
+    const attempts = await Promise.allSettled(
+      Array.from({ length: CONCURRENCY }, (_, index) =>
+        createReply(replyData(signal.id, index), signal.version),
+      ),
+    )
+    assert.ok(attempts.every((result) => result.status === "rejected"))
+    assert.ok(
+      attempts.every(
+        (result) =>
+          result.status === "rejected" &&
+          result.reason instanceof VersionConflictError &&
+          result.reason.currentVersion === signal.version + 1,
+      ),
+    )
+    assert.equal((await getReplies(signal.id)).length, 0)
+  })
+
+  it("allows independent replies composed against the same unchanged parent version", async () => {
+    const signal = await makeSignal("Concurrent replies")
+    const replies = await Promise.all(
+      Array.from({ length: CONCURRENCY }, (_, index) =>
+        createReply(replyData(signal.id, index), signal.version),
+      ),
+    )
+
+    assert.equal(replies.length, CONCURRENCY)
+    assert.equal((await getReplies(signal.id)).length, CONCURRENCY)
   })
 })

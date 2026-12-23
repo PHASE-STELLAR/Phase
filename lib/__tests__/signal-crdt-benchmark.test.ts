@@ -24,7 +24,6 @@ import {
   applySignalLoreUpdate,
   captureSignalLoreEdit,
   createSignalLoreDoc,
-  mergeSignalLoreUpdates,
   readSignalLore,
 } from "@/lib/signal-crdt"
 import { mergeSignalLoreUpdate, readSignalLoreDraft } from "@/lib/signal-crdt-store"
@@ -56,27 +55,34 @@ afterAll(async () => {
 });
 
 describe(`issue #207 spike: ${WRITERS} concurrent editors`, () => {
-  it("keeps every writer's text under CRDT and clobbers it under CAS", async () => {
+  it("keeps every CRDT edit, rejects stale CAS writes, and exposes silent LWW loss", async () => {
     const crdt = await runCrdtArm();
     const cas = await runCasArm();
+    const lww = await runLastWriterWinsArm();
 
     console.log(
       `\n  ${"strategy".padEnd(30)} ${"preserved".padEnd(11)} ${"wall clock".padEnd(12)} detail` +
         `\n  ${"Yjs CRDT (phase-141)".padEnd(30)} ${`${crdt.preserved}/${WRITERS}`.padEnd(11)} ` +
         `${`${crdt.mergeMs.toFixed(1)} ms`.padEnd(12)} ${crdt.detail}` +
         `\n  ${"version + CAS (current)".padEnd(30)} ${`${cas.preserved}/${WRITERS}`.padEnd(11)} ` +
-        `${`${cas.mergeMs.toFixed(1)} ms`.padEnd(12)} ${cas.detail}\n`,
+        `${`${cas.mergeMs.toFixed(1)} ms`.padEnd(12)} ${cas.detail}` +
+        `\n  ${"last-writer-wins baseline".padEnd(30)} ${`${lww.preserved}/${WRITERS}`.padEnd(11)} ` +
+        `${`${lww.mergeMs.toFixed(1)} ms`.padEnd(12)} ${lww.detail}\n`,
     );
 
-    // The defect the issue reports: only one writer's text survives CAS.
+    // CAS makes contention visible rather than silently losing text.
     expect(cas.preserved).toBe(1);
     expect(cas.conflicts).toBe(WRITERS - 1);
+    expect(cas.versionConflicts).toBeGreaterThanOrEqual(WRITERS - 1);
 
     // The fix: the CRDT draft loses nothing and never trips the version guard.
     expect(crdt.preserved).toBe(WRITERS);
     expect(crdt.concurrentMerges).toBe(WRITERS);
     expect(crdt.versionConflicts).toBe(0);
-    expect(cas.versionConflicts).toBeGreaterThanOrEqual(WRITERS - 1);
+
+    // LWW accepts all requests but silently overwrites every earlier edit.
+    expect(lww.preserved).toBe(1);
+    expect(lww.conflicts).toBe(0);
   }, 120_000);
 });
 
@@ -95,15 +101,17 @@ async function runCrdtArm(): Promise<ArmResult> {
 
   const conflictsBefore = getSignalVersionMetric("signal_version_conflicts");
   const start = performance.now();
-  let concurrentMerges = 0;
+  const updates = [] as Array<{ index: number; update: string }>;
   for (let i = 0; i < WRITERS; i++) {
     const doc = createSignalLoreDoc();
     applySignalLoreUpdate(doc, draft.update);
     const update = captureSignalLoreEdit(doc, "body", `${readSignalLore(doc).body}${TOKEN(i)}`);
-    if (!update) continue;
-    const merged = await mergeSignalLoreUpdate(signal.id, update, syntheticWallet(i));
-    if (merged.concurrent) concurrentMerges++;
+    if (update) updates.push({ index: i, update });
   }
+  const results = await Promise.all(
+    updates.map(({ index, update }) => mergeSignalLoreUpdate(signal.id, update, syntheticWallet(index))),
+  );
+  const concurrentMerges = results.filter((result) => result.concurrent).length;
   const mergeMs = performance.now() - start;
 
   const final = await readSignalLoreDraft(signal.id);
@@ -156,7 +164,38 @@ async function runCasArm(): Promise<ArmResult> {
     conflicts,
     concurrentMerges: 0,
     versionConflicts: getSignalVersionMetric("signal_version_conflicts") - conflictsBefore,
-    detail: `${committed} committed, ${conflicts} rejected with 409, 0 retries attempted`,
+    detail: `${committed} committed, ${conflicts} rejected with 409; no silent loss`,
+  };
+}
+
+async function runLastWriterWinsArm(): Promise<ArmResult> {
+  const signal = await seedSignal();
+  const base = await getDb()
+    .prepare("SELECT body FROM signals WHERE id = ?")
+    .get(signal.id) as { body: string };
+
+  const start = performance.now();
+  await Promise.all(
+    Array.from({ length: WRITERS }, (_, i) =>
+      Promise.resolve().then(() => {
+        getDb()
+          .prepare("UPDATE signals SET body = ? WHERE id = ?")
+          .run(`${base.body}${TOKEN(i)}`, signal.id);
+      }),
+    ),
+  );
+  const mergeMs = performance.now() - start;
+  const final = await getDb()
+    .prepare("SELECT body FROM signals WHERE id = ?")
+    .get(signal.id) as { body: string };
+
+  return {
+    mergeMs,
+    preserved: countTokens(final.body),
+    conflicts: 0,
+    concurrentMerges: 0,
+    versionConflicts: 0,
+    detail: `${WRITERS - countTokens(final.body)} accepted edits silently overwritten`,
   };
 }
 

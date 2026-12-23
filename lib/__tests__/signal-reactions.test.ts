@@ -4,6 +4,8 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll as after, beforeAll as before, beforeEach, describe, it } from "vitest"
 import { Keypair } from "@stellar/stellar-sdk"
+import { DatabaseSync } from "node:sqlite"
+import { serverDataJsonPath } from "@/lib/server-data-paths"
 import {
   createSignal,
   getSignalReactionSummary,
@@ -78,6 +80,32 @@ describe("phase-83 emoji reaction aggregation", () => {
 
     const summaryForB = await getSignalReactionSummary(signal.id, walletB)
     assert.equal(summaryForB.find((r) => r.emoji === "❤️")?.reacted, false)
+  })
+
+  it("keeps all reactions across 50 concurrent writers using separate connections", async () => {
+    const author = Keypair.random().publicKey()
+    const signal = await makeSignal(author)
+    const otherConnection = new DatabaseSync(serverDataJsonPath("sqliteDb"))
+    otherConnection.exec("PRAGMA journal_mode = WAL;")
+    otherConnection.exec("PRAGMA foreign_keys = ON;")
+
+    try {
+      const results = await Promise.all(
+        Array.from({ length: 50 }, (_, i) =>
+          toggleSignalReaction(
+            signal.id,
+            Keypair.random().publicKey(),
+            "🔥",
+            { conn: i % 2 === 0 ? undefined : otherConnection },
+          ),
+        ),
+      )
+      assert.equal(results.filter((result) => result.toggled === "added").length, 50)
+      const summary = await getSignalReactionSummary(signal.id)
+      assert.equal(summary.find((reaction) => reaction.emoji === "🔥")?.count, 50)
+    } finally {
+      otherConnection.close()
+    }
   })
 
   it("rejects an emoji outside the curated allowlist", async () => {

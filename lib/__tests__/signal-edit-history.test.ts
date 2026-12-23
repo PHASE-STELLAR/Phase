@@ -136,4 +136,41 @@ describe("phase-82 signal edit history", () => {
       { type: "equal", value: " body" },
     ])
   })
+
+  it("paginates history without dropping the diff at a page boundary", async () => {
+    const author = Keypair.random().publicKey()
+    const signal = await createSignal({
+      author_wallet: author,
+      author_display: "Editor",
+      channel: "general",
+      title: "First",
+      body: "Body 1",
+      upvotes: [],
+      signature: author,
+      type: "post",
+    })
+
+    await editSignal(signal.id, author, { body: "Body 2" })
+    await editSignal(signal.id, author, { body: "Body 3" })
+    await editSignal(signal.id, author, { body: "Body 4" })
+
+    const first = await getSignalEditHistory(signal.id, { limit: 1 })
+    assert.ok(first)
+    assert.deepEqual(first!.versions.map((version) => version.version), [2])
+    assert.equal(first!.hasMore, true)
+    assert.equal(first!.nextSince, 2)
+    assert.equal(first!.diffs[0]?.to_version, 3)
+
+    const second = await getSignalEditHistory(signal.id, { sinceVersion: first!.nextSince, limit: 1 })
+    assert.ok(second)
+    assert.deepEqual(second!.versions.map((version) => version.version), [3])
+    assert.equal(second!.hasMore, true)
+    assert.equal(second!.diffs[0]?.to_version, 4)
+
+    const final = await getSignalEditHistory(signal.id, { sinceVersion: second!.nextSince, limit: 1 })
+    assert.ok(final)
+    assert.deepEqual(final!.versions.map((version) => version.version), [4])
+    assert.equal(final!.hasMore, false)
+    assert.equal(final!.diffs[0]?.to_version, "current")
+  })
 })

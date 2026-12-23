@@ -39,8 +39,8 @@
  * serverless (`vercel.json`), which cannot hold a long-lived WebSocket, so the
  * same Yjs sync protocol is spoken over plain HTTP: `GET` returns a state
  * vector plus the operations a caller is missing, `POST` submits an update and
- * returns the merged result. See `docs/spikes/207-signal-crdt-benchmark.md` for
- * the measurement behind that call.
+ * returns the merged result. See `lib/__tests__/signal-crdt-benchmark.test.ts`
+ * for the measurement behind that call.
  */
 import * as Y from "yjs"
 

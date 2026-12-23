@@ -23,8 +23,8 @@ export const dynamic = "force-dynamic"
  * carried over plain HTTP instead of a WebSocket. The transport differs because
  * this app deploys to Vercel serverless, where a request has a bounded lifetime
  * and no upgrade handshake is possible; the merge semantics, which are what
- * actually prevent lost writes, are Yjs' either way. The measurements behind
- * that trade-off are in `docs/spikes/207-signal-crdt-benchmark.md`.
+ * actually prevent lost writes, are Yjs' either way. The executable benchmark
+ * is `lib/__tests__/signal-crdt-benchmark.test.ts`.
  *
  * `GET`  `?state_vector=<base64>` → the operations the caller is missing.
  * `POST` `{ update, wallet }`    → fold an update, return the merged draft.

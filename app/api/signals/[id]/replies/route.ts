@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server"
+import { NextRequest } from "next/server"
 import { isModerationTriageEnabled, screenInBackground } from "@/lib/moderation-triage"
 import { StrKey } from "@stellar/stellar-sdk"
 import {
@@ -193,20 +193,22 @@ export async function POST(
     }
   }
 
-  // Optional: when present, the reply must be composed against this version of
-  // the parent signal. A stale parent_version is rejected rather than silently
-  // accepted against a view the author never saw.
-  let parentVersion: number | undefined
-  if (body.parent_version !== undefined) {
-    const parsed = body.parent_version
-    if (typeof parsed !== "number" || !Number.isInteger(parsed) || parsed < 1) {
-      return api.json(
-        { error: "Invalid parent_version" },
-        { status: 400, event: "signals.reply.validation_failed", metadata: { reason: "parent_version" } },
-      )
-    }
-    parentVersion = parsed
+  // Replies are always compare-and-swap writes against the version the author
+  // composed them against.
+  if (body.parent_version === undefined || body.parent_version === null) {
+    return api.json(
+      { error: "parent_version is required", code: "PARENT_VERSION_REQUIRED" },
+      { status: 428, event: "signals.reply.parent_version_required" },
+    )
   }
+  const parsedParentVersion = body.parent_version
+  if (typeof parsedParentVersion !== "number" || !Number.isInteger(parsedParentVersion) || parsedParentVersion < 1) {
+    return api.json(
+      { error: "Invalid parent_version" },
+      { status: 400, event: "signals.reply.validation_failed", metadata: { reason: "parent_version" } },
+    )
+  }
+  const parentVersion = parsedParentVersion
 
   try {
     const signal = await getSignal(id)
@@ -218,29 +220,20 @@ export async function POST(
     // The caller sends the signal version it composed its reply against; if the
     // signal changed in the meantime the reply is rejected instead of being
     // appended to a stale view (silent lost-update territory).
-    const parentVersionRaw = (body as { parent_version?: unknown }).parent_version
-    if (parentVersionRaw != null) {
-      if (typeof parentVersionRaw !== "number" || !Number.isInteger(parentVersionRaw) || parentVersionRaw < 0) {
-        return api.json(
-          { error: "parent_version must be a non-negative integer", code: "VALIDATION_FAILED" },
-          { status: 400, event: "signals.reply.parent_version_invalid" },
-        )
-      }
-      if (parentVersionRaw !== signal.version) {
-        api.log("warn", "signals.version_conflict", {
-          signal_id: id,
-          expected: parentVersionRaw,
-          actual: signal.version,
-        })
-        return api.json(
-          {
-            error: "Signal changed since this reply was composed",
-            code: "VERSION_CONFLICT",
-            current_version: signal.version,
-          },
-          { status: 409, event: "signals.reply.version_conflict" },
-        )
-      }
+    if (parentVersion !== signal.version) {
+      api.log("warn", "signals.version_conflict", {
+        signal_id: id,
+        expected: parentVersion,
+        actual: signal.version,
+      })
+      return api.json(
+        {
+          error: "Signal changed since this reply was composed",
+          code: "VERSION_CONFLICT",
+          current_version: signal.version,
+        },
+        { status: 409, event: "signals.reply.version_conflict" },
+      )
     }
 
     const res = await fetch(

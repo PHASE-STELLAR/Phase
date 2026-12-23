@@ -50,7 +50,11 @@ export type SignalVersionMetricName =
   /** Collaborative drafts committed through the audited CAS path. */
   | "signal_crdt_commits"
   /** Draft commits rejected because the author's `If-Match` was stale. */
-  | "signal_crdt_commits_conflicted";
+  | "signal_crdt_commits_conflicted"
+  /** Cumulative time spent merging successful Yjs updates, in milliseconds. */
+  | "crdt_merge_latency_ms"
+  /** Number of successful Yjs merges included in the latency total. */
+  | "crdt_merge_latency_samples";
 
 const METRIC_NAMES: SignalVersionMetricName[] = [
   "signal_version_conflicts",
@@ -60,6 +64,8 @@ const METRIC_NAMES: SignalVersionMetricName[] = [
   "signal_crdt_divergences",
   "signal_crdt_commits",
   "signal_crdt_commits_conflicted",
+  "crdt_merge_latency_ms",
+  "crdt_merge_latency_samples",
 ];
 
 export type SignalVersionMetrics = {
@@ -117,9 +123,13 @@ export function recordSignalVersionConflict(
   );
 }
 
-export function recordSignalCrdtMerge(concurrency: boolean): void {
+export function recordSignalCrdtMerge(concurrency: boolean, latencyMs = 0): void {
   incSignalVersionMetric("signal_crdt_merges");
   if (concurrency) incSignalVersionMetric("signal_crdt_concurrent_merges");
+  if (Number.isFinite(latencyMs) && latencyMs >= 0) {
+    incSignalVersionMetric("crdt_merge_latency_ms", latencyMs);
+    incSignalVersionMetric("crdt_merge_latency_samples");
+  }
 }
 
 export function recordSignalCrdtDivergence(): void {
