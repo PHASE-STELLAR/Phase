@@ -84,6 +84,14 @@ Requiere `.env.local` con `ADMIN_SECRET_KEY`, `NEXT_PUBLIC_PHASER_TOKEN_ID` (SAC
 
 **Nota:** Cada deploy crea un **contrato `C…` nuevo**. Los NFT del despliegue anterior siguen en el contrato viejo. Este WASM **no** está documentado como *upgradeable*; `stellar contract install` solo sube bytes WASM al ledger — **no sustituye** la lógica de una instancia ya desplegada salvo que el contrato exponga flujo de upgrade explícito.
 
+### Spike phase-295: soulbound, delegación y alquiler (testnet)
+
+La superficie del contrato expone `set_soulbound`, `set_collection_soulbound`, `is_soulbound`, `delegate_token`, `get_delegation`, `effective_holder` y `rent_token`. La delegación expira por ledger (`live_until_ledger`); `0` revoca solo delegaciones no alquiladas. La transferencia de derechos de uso actualiza el delegado, no `TokenOwner`. La transferencia de propiedad sigue bloqueada para NFTs soulbound. El alquiler cobra en el SAC Soroban autorizado (`AuthorizedToken`) en stroops, no en un asset clásico LIQ, y distribuye 5% a tesorería, 5% al creador elegible y resto/dust al dueño.
+
+La aplicación registra `phase-295` apagado por defecto. En testnet, habilítalo con `NEXT_PUBLIC_FEATURE_PHASE_295=1` y `FEATURE_PHASE_295=1` solo tras verificar el contrato y preparar el rollback operativo. El script de deploy exige además `PHASE_SOULBOUND_DEPLOY=1`, requiere passphrase/RPC testnet y comprueba `soroban_abi_version=22000` antes de cambiar la configuración local.
+
+**Migración y rollback:** el script despliega una instancia nueva; no migra ni actualiza estado. Los NFTs del contrato previo siguen ahí y no aparecen en el nuevo índice salvo que se consulte su ID antiguo. Desactivar `phase-295` oculta las nuevas vistas/acciones de la app, pero no revierte estado on-chain ya escrito: los tokens soulbound siguen bloqueados y las delegaciones/alquileres siguen vigentes hasta revocación/expiración. No apuntes producción a este WASM sin upgrade/redeployment plan y evidencia testnet.
+
 ### 1. Compilar Contratos
 
 ```bash

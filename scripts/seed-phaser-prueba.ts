@@ -37,6 +37,7 @@ const COLLECTION_NAME = process.env.SEED_PHASER_PRUEBA_NAME?.trim() || "PHASERPR
 const IMAGE_URI =
   process.env.SEED_PHASER_PRUEBA_IMAGE_URI?.trim() ||
   "https://placehold.co/512x512/0a1628/00ffff/png?text=PHASERPRUEBA"
+const SOULBOUND = /^(1|true|yes|on)$/i.test(process.env.SEED_PHASER_PRUEBA_SOULBOUND?.trim() ?? "")
 
 function phaseContractIdFromEnvOrDefaults(): string {
   const fromEnv =
@@ -76,6 +77,14 @@ function stellar(secret: string, args: string[]): string {
   })
 }
 
+function setCollectionSoulbound(secret: string, contractId: string, creator: string, collectionId: number) {
+  return stellar(secret, [
+    "contract", "invoke", "--id", contractId, "--network", "testnet", "--rpc-url", RPC,
+    "--network-passphrase", NET, "--", "set_collection_soulbound",
+    "--creator", creator, "--collection_id", String(collectionId), "--soulbound", "true",
+  ])
+}
+
 function printNextSteps(collectionId: number, origin: string) {
   const chamber = `${origin}/chamber?collection=${collectionId}`
   console.log("\n── Colección PHASERPRUEBA (testnet) ──")
@@ -87,6 +96,10 @@ function printNextSteps(collectionId: number, origin: string) {
 }
 
 function main() {
+  if (NET !== "Test SDF Network ; September 2015" || !RPC.toLowerCase().includes("testnet")) {
+    console.error("This seed script is testnet-only; check STELLAR_RPC_URL and STELLAR_NETWORK_PASSPHRASE.")
+    process.exit(1)
+  }
   const secret =
     process.env.SEED_PHASER_PRUEBA_SECRET?.trim() || process.env.ADMIN_SECRET_KEY?.trim()
   if (!secret || secret.length < 20) {
@@ -131,6 +144,10 @@ function main() {
   if (existing != null && existing > 0) {
     const origin = process.env.NEXT_PUBLIC_APP_ORIGIN?.trim() || "http://localhost:3000"
     console.log("Esta cuenta ya tiene colección on-chain:", existing)
+    if (SOULBOUND) {
+      setCollectionSoulbound(secret, contractId, pub, existing)
+      console.log("Colección configurada como soulbound para nuevos mints.")
+    }
     printNextSteps(existing, origin.replace(/\/$/, ""))
     process.exit(0)
   }
@@ -166,6 +183,11 @@ function main() {
   if (newId == null || newId <= 0) {
     console.error("No se pudo leer collection_id del output. Revisá errores arriba (¿CreatorAlreadyHasCollection?).")
     process.exit(1)
+  }
+
+  if (SOULBOUND) {
+    setCollectionSoulbound(secret, contractId, pub, newId)
+    console.log("Colección configurada como soulbound para nuevos mints.")
   }
 
   const origin = process.env.NEXT_PUBLIC_APP_ORIGIN?.trim() || "http://localhost:3000"

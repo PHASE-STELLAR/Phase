@@ -52,6 +52,8 @@ import {
   fetchCollectionsCatalog,
   fetchPhaseUtilityNftCount,
   fetchTokenOwnerAddress,
+  fetchTokenDelegation,
+  fetchTokenSoulbound,
   fetchTokenSymbol,
   fetchTokenMetadataDisplay,
   fetchTokenUriString,
@@ -170,6 +172,11 @@ export function FusionChamber() {
   /** `owner_of(phaseId)` — verificación de originalidad vs wallet conectada. */
   const [onChainTokenOwner, setOnChainTokenOwner] = useState<string | null>(null)
   const [tokenOwnerLookupDone, setTokenOwnerLookupDone] = useState(false)
+  const [tokenPolicy, setTokenPolicy] = useState<{
+    soulbound: boolean
+    delegate: string | null
+    available: boolean
+  } | null>(null)
   /** `balance(wallet)` en contrato PHASE (recuento NFT utilidad). */
   const [phaseLedgerNftCount, setPhaseLedgerNftCount] = useState<string | null>(null)
   const [phaseLedgerNftCountDone, setPhaseLedgerNftCountDone] = useState(false)
@@ -287,6 +294,25 @@ export function FusionChamber() {
           setOnChainTokenOwner(null)
           setTokenOwnerLookupDone(true)
         }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [phaseId])
+
+  useEffect(() => {
+    if (!isFeatureEnabled("phase-295") || !phaseId || phaseId <= 0) {
+      setTokenPolicy(null)
+      return
+    }
+    let cancelled = false
+    setTokenPolicy({ soulbound: false, delegate: null, available: false })
+    void Promise.all([fetchTokenSoulbound(phaseId), fetchTokenDelegation(phaseId)])
+      .then(([soulbound, delegation]) => {
+        if (!cancelled) setTokenPolicy({ soulbound, delegate: delegation?.delegate ?? null, available: true })
+      })
+      .catch(() => {
+        if (!cancelled) setTokenPolicy({ soulbound: false, delegate: null, available: false })
       })
     return () => {
       cancelled = true
@@ -933,7 +959,11 @@ export function FusionChamber() {
       }
       if (!res.ok) {
         const msg =
-          data.code === "NOT_ISSUER_CUSTODY"
+          data.code === "TOKEN_SOULBOUND"
+            ? pickCopy(lang).chamber.tokenSoulboundStatus
+            : data.code === "TOKEN_POLICY_UNAVAILABLE"
+              ? pickCopy(lang).chamber.tokenPolicyUnavailable
+              : data.code === "NOT_ISSUER_CUSTODY"
             ? lang === "es"
               ? "El NFT no está en custodia del emisor (quizá ya está en tu wallet)."
               : "This NFT is not held by the configured issuer (it may already be in your wallet)."
@@ -1405,6 +1435,10 @@ export function FusionChamber() {
         toast.error(c.freighterTransferSameAddress)
         return
       }
+      if (isFeatureEnabled("phase-295") && (!tokenPolicy?.available || tokenPolicy.soulbound)) {
+        toast.error(tokenPolicy?.available ? c.tokenSoulboundStatus : c.tokenPolicyUnavailable)
+        return
+      }
       const tid = Math.floor(Number(nftNumericTokenIdStr))
       if (!Number.isFinite(tid) || tid <= 0) return
       setFreighterTransferBusy(true)
@@ -1444,7 +1478,7 @@ export function FusionChamber() {
         setFreighterTransferBusy(false)
       }
     },
-    [address, nftNumericTokenIdStr, freighterTransferBusy, lang, refreshStatus],
+    [address, nftNumericTokenIdStr, freighterTransferBusy, lang, refreshStatus, tokenPolicy],
   )
 
   const handleFreighterTransferFromInput = useCallback(async () => {
@@ -2274,6 +2308,15 @@ export function FusionChamber() {
                         )}
 
                         <p className="text-[10px] leading-relaxed text-zinc-500">{ch.freighterSep50CheckIntro}</p>
+                        {isFeatureEnabled("phase-295") ? (
+                          <p className="rounded-md border border-violet-500/25 bg-violet-950/20 px-3 py-2 text-[10px] leading-relaxed text-violet-100/85">
+                            {!tokenPolicy?.available
+                              ? ch.tokenPolicyUnavailable
+                              : tokenPolicy.soulbound
+                                ? ch.tokenSoulboundStatus
+                                : `${ch.tokenDelegationStatus}${tokenPolicy.delegate ? ` · ${tokenPolicy.delegate.slice(0, 8)}…` : ""}`}
+                          </p>
+                        ) : null}
                         <button
                           type="button"
                           disabled={!nftNumericTokenIdStr || freighterSep50Busy}

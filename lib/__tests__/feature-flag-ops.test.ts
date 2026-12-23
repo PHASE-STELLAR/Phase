@@ -30,6 +30,8 @@ const WALLET_B = "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBFQN2";
 describe("feature-flag ops (Spike 607 / phase-174)", () => {
   const saved174 = process.env.FEATURE_PHASE_174;
   const saved133 = process.env.NEXT_PUBLIC_FEATURE_PHASE_133;
+  const saved295 = process.env.FEATURE_PHASE_295;
+  const savedPublic295 = process.env.NEXT_PUBLIC_FEATURE_PHASE_295;
   const savedKillEnv = process.env.PHASE_KILL_SWITCH_FLAGS;
 
   beforeEach(() => {
@@ -37,6 +39,8 @@ describe("feature-flag ops (Spike 607 / phase-174)", () => {
     resetSecurityCounters();
     process.env.FEATURE_PHASE_174 = "1";
     delete process.env.NEXT_PUBLIC_FEATURE_PHASE_133;
+    delete process.env.FEATURE_PHASE_295;
+    delete process.env.NEXT_PUBLIC_FEATURE_PHASE_295;
     delete process.env.PHASE_KILL_SWITCH_FLAGS;
   });
 
@@ -46,6 +50,10 @@ describe("feature-flag ops (Spike 607 / phase-174)", () => {
     else process.env.FEATURE_PHASE_174 = saved174;
     if (saved133 === undefined) delete process.env.NEXT_PUBLIC_FEATURE_PHASE_133;
     else process.env.NEXT_PUBLIC_FEATURE_PHASE_133 = saved133;
+    if (saved295 === undefined) delete process.env.FEATURE_PHASE_295;
+    else process.env.FEATURE_PHASE_295 = saved295;
+    if (savedPublic295 === undefined) delete process.env.NEXT_PUBLIC_FEATURE_PHASE_295;
+    else process.env.NEXT_PUBLIC_FEATURE_PHASE_295 = savedPublic295;
     if (savedKillEnv === undefined) delete process.env.PHASE_KILL_SWITCH_FLAGS;
     else process.env.PHASE_KILL_SWITCH_FLAGS = savedKillEnv;
   });
@@ -61,6 +69,8 @@ describe("feature-flag ops (Spike 607 / phase-174)", () => {
     expect(set.has("phase-262")).toBe(true);
     expect(set.has("phase-263")).toBe(true);
     expect(set.has("phase-264")).toBe(true);
+    expect(set.has("phase-295")).toBe(true);
+    expect(isFeatureEnabled("phase-295")).toBe(false);
     expect(getEnabledFeatureFlags()).toContain("phase-174");
     expect(auditFeatureFlagOpsWiring().ok).toBe(true);
   });

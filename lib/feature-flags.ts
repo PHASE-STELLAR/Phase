@@ -942,6 +942,7 @@ function envFlagState(flag: PhaseFeatureFlag): {
     "phase-267": process.env.NEXT_PUBLIC_FEATURE_PHASE_267,
     "phase-268": process.env.NEXT_PUBLIC_FEATURE_PHASE_268,
     "phase-227": process.env.NEXT_PUBLIC_FEATURE_PHASE_227,
+    "phase-295": process.env.NEXT_PUBLIC_FEATURE_PHASE_295,
   }
   const keys = FLAG_ENV_MAP[flag] ?? [
     `NEXT_PUBLIC_FEATURE_${flag.replace(/-/g, "_").toUpperCase()}`,

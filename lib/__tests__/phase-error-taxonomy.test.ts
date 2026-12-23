@@ -22,10 +22,12 @@ function enable(on: boolean) {
 describe("phase-161 phase error taxonomy", () => {
   beforeEach(() => enable(true))
 
-  it("mirrors the contract discriminants 1..39", () => {
-    assert.equal(PHASE_ERROR_CODES.length, 39)
+  it("mirrors the contract discriminants 1..49", () => {
+    assert.equal(PHASE_ERROR_CODES.length, 49)
     assert.equal(PHASE_ERROR_TAXONOMY[13].discriminant, "SelfTransfer")
     assert.equal(PHASE_ERROR_TAXONOMY[39].discriminant, "InvalidSchedule")
+    assert.equal(PHASE_ERROR_TAXONOMY[40].discriminant, "TokenSoulbound")
+    assert.equal(PHASE_ERROR_TAXONOMY[42].discriminant, "InvalidDelegation")
   })
 
   it("derives a stable snake_case user message key", () => {

@@ -40,6 +40,14 @@ const wasm = resolve(
 )
 
 function main() {
+  if (process.env.PHASE_SOULBOUND_DEPLOY?.trim() !== "1") {
+    console.error("Refusing deployment: set PHASE_SOULBOUND_DEPLOY=1 for an intentional testnet deployment.")
+    process.exit(1)
+  }
+  if (NET !== "Test SDF Network ; September 2015" || !RPC.toLowerCase().includes("testnet")) {
+    console.error("This spike deployment script is testnet-only; check STELLAR_RPC_URL and STELLAR_NETWORK_PASSPHRASE.")
+    process.exit(1)
+  }
   if (!secret || !token || !treasury) {
     console.error(
       "Missing ADMIN_SECRET_KEY, NEXT_PUBLIC_PHASER_TOKEN_ID, or NEXT_PUBLIC_CLASSIC_LIQ_ISSUER in .env.local",
@@ -114,6 +122,15 @@ function main() {
   ])
   if (initOut) console.log(initOut.slice(0, 800))
 
+  const abiOut = stellar([
+    "contract", "invoke", "--id", contractId, "--network", "testnet", "--rpc-url", RPC,
+    "--network-passphrase", NET, "--send", "no", "--", "soroban_abi_version",
+  ])
+  if (!/\b22000\b/.test(abiOut)) {
+    console.error("Deployment verification failed: soroban_abi_version did not return 22000.")
+    process.exit(1)
+  }
+
   const defPath = resolve(ROOT, "lib/phase-contract-defaults.ts")
   let def = readFileSync(defPath, "utf8")
   def = def.replace(/export const DEFAULT_PHASE_CONTRACT = "[^"]+"/, `export const DEFAULT_PHASE_CONTRACT = "${contractId}"`)
@@ -135,7 +152,7 @@ function main() {
   writeFileSync(envPath, envText)
   console.log("Updated .env.local (PHASE protocol ids)")
 
-  console.log("\nDone. NFTs on the previous contract stay there; this is a new deployment.")
+  console.log("\nDone. NFTs on the previous contract stay there; this is a new deployment, not an in-place upgrade.")
 }
 
 main()

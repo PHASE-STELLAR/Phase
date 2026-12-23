@@ -124,6 +124,18 @@ const X402_MAX_EXPIRY_SECONDS: u64 = 600;
 const FEE_CREATOR_BP: i128 = 95;
 const FEE_DENOM: i128 = 100;
 
+/// Split de alquiler en PHASELQ (basis points sobre 10_000): 5% creador (si collection_id > 0 y != owner),
+/// 5% tesorería del protocolo, resto + dust de división entera al dueño del NFT.
+const RENTAL_CREATOR_BP: i128 = 500;
+const RENTAL_TREASURY_BP: i128 = 500;
+const RENTAL_BPS_DENOM: i128 = 10_000;
+const MAX_DELEGATION_DURATION_LEDGERS: u32 = 50_000;
+
+fn rental_fee_share(amount: i128, basis_points: i128) -> i128 {
+    (amount / RENTAL_BPS_DENOM) * basis_points
+        + ((amount % RENTAL_BPS_DENOM) * basis_points) / RENTAL_BPS_DENOM
+}
+
 #[contracttype]
 pub enum DataKey {
     PhaseCounter,
@@ -139,6 +151,7 @@ pub enum DataKey {
     X402AuthorizationNullifier(BytesN<32>),
     X402Facilitator,
     X402InvoiceCounter,
+    /// Legacy dead keyspace preserved for storage layout compatibility; superseded by `Delegation(u64)`.
     DelegatedAuth(Address, u64),
     CollectionCounter,
     Collection(u64),
@@ -485,6 +498,16 @@ fn write_minted_phase(
         .persistent()
         .set(&DataKey::TokenCollection(new_id), &collection_id);
     env.storage().persistent().set(&DataKey::PhaseCounter, &new_id);
+    if env
+        .storage()
+        .persistent()
+        .get::<DataKey, bool>(&DataKey::CollectionSoulbound(collection_id))
+        .unwrap_or(false)
+    {
+        env.storage()
+            .persistent()
+            .set(&DataKey::Soulbound(new_id), &true);
+    }
     adjust_nft_balance_count(env, user.clone(), 1);
     owner_tokens_push(env, user.clone(), new_id);
     new_id
@@ -542,7 +565,7 @@ fn load_raffle(env: &Env, collection_id: u64) -> Result<Raffle, PhaseError> {
     env.storage()
         .persistent()
         .get(&DataKey::Raffle(collection_id))
-        .ok_or(PhaseError::RaffleNotFound)
+        .ok_or(PhaseError::RaffleStateError)
 }
 
 /// Mientras la rifa esté abierta o dentro de sus ventanas de reclamo, solo se emite vía `claim_raffle_mint`.
@@ -745,6 +768,38 @@ fn is_approved_for_all_valid(env: &Env, owner: Address, operator: Address) -> bo
         None => return false,
     };
     until > 0 && until >= current_ledger(env)
+}
+
+fn is_soulbound_internal(env: &Env, token_id: u64) -> bool {
+    if env
+        .storage()
+        .persistent()
+        .get::<DataKey, bool>(&DataKey::Soulbound(token_id))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if let Some(cid) = env
+        .storage()
+        .persistent()
+        .get::<DataKey, u64>(&DataKey::TokenCollection(token_id))
+    {
+        return env
+            .storage()
+            .persistent()
+            .get::<DataKey, bool>(&DataKey::CollectionSoulbound(cid))
+            .unwrap_or(false);
+    }
+    false
+}
+
+fn get_delegation_valid(env: &Env, token_id: u64) -> Option<TokenDelegation> {
+    let d: TokenDelegation = env.storage().persistent().get(&DataKey::Delegation(token_id))?;
+    if is_approval_live(d.live_until_ledger, env) {
+        Some(d)
+    } else {
+        None
+    }
 }
 
 /// SEP-50 approve event: topics=["approve", owner, token_id], data=(approved, live_until_ledger)
@@ -995,7 +1050,7 @@ impl PhaseProtocol {
             return Err(PhaseError::AlreadyPhased);
         }
         if raffle_gates_direct_mint(&env, collection_id) {
-            return Err(PhaseError::RaffleMintGated);
+            return Err(PhaseError::RaffleGateError);
         }
 
         let authorized_token: Address = env
@@ -1070,7 +1125,7 @@ impl PhaseProtocol {
             .has(&DataKey::UserPhase(user.clone(), collection_id))
             && raffle_gates_direct_mint(&env, collection_id)
         {
-            return Err(PhaseError::RaffleMintGated);
+            return Err(PhaseError::RaffleGateError);
         }
 
         let min_price = Self::required_for_collection(&env, collection_id)?;
@@ -1574,6 +1629,9 @@ impl PhaseProtocol {
 
     /// Cuerpo común de transferencia de NFT (SEP-50: `transfer` / `transfer_from`); limpia `NftApproval`.
     fn transfer_phase_nft_body(env: &Env, from: Address, to: Address, token_id: u64) -> Result<(), PhaseError> {
+        if is_soulbound_internal(env, token_id) {
+            return Err(PhaseError::TokenSoulbound);
+        }
         if from == to {
             return Err(PhaseError::SelfTransfer);
         }
@@ -1610,6 +1668,12 @@ impl PhaseProtocol {
             .persistent()
             .set(&DataKey::UserPhase(to.clone(), collection_id), &state);
         env.storage().persistent().remove(&DataKey::NftApproval(token_id));
+        if get_delegation_valid(env, token_id)
+            .map(|delegation| !delegation.is_rental)
+            .unwrap_or(false)
+        {
+            env.storage().persistent().remove(&DataKey::Delegation(token_id));
+        }
         owner_tokens_push(env, to.clone(), token_id);
         Ok(())
     }
@@ -1627,7 +1691,8 @@ impl PhaseProtocol {
         Ok(())
     }
 
-    /// SEP-50: tercero autorizado (`spender`) transfiere en nombre del dueño.
+    /// SEP-50: tercero autorizado (`spender`) transfiere en nombre del dueño, o mueve una
+    /// delegación activa (`Delegation(token_id)`) sin mover la propiedad on-chain.
     pub fn transfer_from(
         env: Env,
         spender: Address,
@@ -1647,12 +1712,43 @@ impl PhaseProtocol {
         if owner != from {
             return Err(PhaseError::NotNftOwner);
         }
-        let allowed = spender == from
+        let owner_move_allowed = spender == from
             || get_approved_valid(&env, token_id).as_ref() == Some(&spender)
             || is_approved_for_all_valid(&env, from.clone(), spender.clone());
-        if !allowed {
+        let active_delegation = get_delegation_valid(&env, token_id);
+        let is_delegate = active_delegation
+            .as_ref()
+            .map(|d| d.delegate == spender)
+            .unwrap_or(false);
+
+        if !owner_move_allowed && !is_delegate {
             return Err(PhaseError::NotApproved);
         }
+        // An active delegate moves only usage rights, even if it is also an SEP-50 operator.
+        if is_delegate {
+            if to == owner {
+                return Err(PhaseError::InvalidDelegation);
+            }
+            let mut updated = active_delegation.unwrap();
+            updated.delegate = to.clone();
+            env.storage()
+                .persistent()
+                .set(&DataKey::Delegation(token_id), &updated);
+            env.events().publish(
+                (Symbol::new(&env, "delegation_transferred"), from, token_id),
+                (spender, to),
+            );
+            return Ok(());
+        }
+
+        if !owner_move_allowed {
+            return Err(PhaseError::NotApproved);
+        }
+
+        if is_soulbound_internal(&env, token_id) {
+            return Err(PhaseError::TokenSoulbound);
+        }
+
         Self::transfer_phase_nft_body(&env, from.clone(), to.clone(), token_id)?;
         env.events().publish(
             (Symbol::new(&env, "phase_nft_transferred"), from.clone()),
@@ -1672,6 +1768,9 @@ impl PhaseProtocol {
     ) -> Result<(), PhaseError> {
         approver.require_auth();
         let owner: Address = Self::owner_of(env.clone(), token_id as u32);
+        if is_soulbound_internal(&env, token_id) {
+            return Err(PhaseError::TokenSoulbound);
+        }
         let can_approve = approver == owner || is_approved_for_all_valid(&env, owner.clone(), approver.clone());
         if !can_approve {
             return Err(PhaseError::UnauthorizedApprover);
@@ -1931,7 +2030,7 @@ impl PhaseProtocol {
             return Err(PhaseError::InvalidCollection);
         }
         if env.storage().persistent().has(&DataKey::Raffle(collection_id)) {
-            return Err(PhaseError::RaffleAlreadyExists);
+            return Err(PhaseError::RaffleStateError);
         }
         if slots == 0
             || slots > RAFFLE_MAX_SLOTS
@@ -1939,7 +2038,7 @@ impl PhaseProtocol {
             || reveal_deadline <= close_ledger
             || claim_window == 0
         {
-            return Err(PhaseError::RaffleInvalidParams);
+            return Err(PhaseError::RaffleStateError);
         }
         let zero = BytesN::from_array(&env, &[0u8; 32]);
         let raffle = Raffle {
@@ -1976,14 +2075,14 @@ impl PhaseProtocol {
         entrant.require_auth();
         let mut r = load_raffle(&env, collection_id)?;
         if r.status != RAFFLE_STATUS_OPEN || current_ledger(&env) > r.close_ledger {
-            return Err(PhaseError::RaffleClosed);
+            return Err(PhaseError::RaffleStateError);
         }
         if entrant == r.creator {
-            return Err(PhaseError::RaffleSelfEntry);
+            return Err(PhaseError::RaffleGateError);
         }
         let entry_key = DataKey::RaffleEntry(collection_id, entrant.clone());
         if env.storage().persistent().has(&entry_key) {
-            return Err(PhaseError::RaffleAlreadyEntered);
+            return Err(PhaseError::RaffleGateError);
         }
         if env
             .storage()
@@ -1993,7 +2092,7 @@ impl PhaseProtocol {
             return Err(PhaseError::AlreadyPhased);
         }
         if r.entry_count >= RAFFLE_MAX_ENTRIES {
-            return Err(PhaseError::RaffleFull);
+            return Err(PhaseError::RaffleGateError);
         }
 
         let token_address: Address = env
@@ -2032,18 +2131,18 @@ impl PhaseProtocol {
     pub fn reveal_and_draw(env: Env, collection_id: u64, seed: BytesN<32>) -> Result<Vec<Address>, PhaseError> {
         let mut r = load_raffle(&env, collection_id)?;
         if r.status != RAFFLE_STATUS_OPEN {
-            return Err(PhaseError::RaffleClosed);
+            return Err(PhaseError::RaffleStateError);
         }
         let now = current_ledger(&env);
         if now <= r.close_ledger {
-            return Err(PhaseError::RaffleNotClosed);
+            return Err(PhaseError::RaffleStateError);
         }
         if now > r.reveal_deadline {
-            return Err(PhaseError::RaffleRevealExpired);
+            return Err(PhaseError::RaffleStateError);
         }
         let seed_bytes = Bytes::from_array(&env, &seed.to_array());
         if env.crypto().sha256(&seed_bytes).to_bytes() != r.commit {
-            return Err(PhaseError::RaffleCommitMismatch);
+            return Err(PhaseError::RaffleGateError);
         }
 
         let beacon: BytesN<32> = env.prng().gen();
@@ -2081,28 +2180,28 @@ impl PhaseProtocol {
         winner.require_auth();
         let mut r = load_raffle(&env, collection_id)?;
         if r.status != RAFFLE_STATUS_DRAWN {
-            return Err(PhaseError::RaffleNotDrawn);
+            return Err(PhaseError::RaffleStateError);
         }
         let entry_key = DataKey::RaffleEntry(collection_id, winner.clone());
         match env.storage().persistent().get::<DataKey, u32>(&entry_key) {
             Some(RAFFLE_ENTRY_ENTERED) => {}
-            Some(RAFFLE_ENTRY_CLAIMED) => return Err(PhaseError::RaffleAlreadyClaimed),
-            _ => return Err(PhaseError::RaffleNotAWinner),
+            Some(RAFFLE_ENTRY_CLAIMED) => return Err(PhaseError::RaffleGateError),
+            _ => return Err(PhaseError::RaffleGateError),
         }
-        let rank = raffle_rank(&env, collection_id, &winner).ok_or(PhaseError::RaffleNotAWinner)?;
+        let rank = raffle_rank(&env, collection_id, &winner).ok_or(PhaseError::RaffleGateError)?;
         let now = current_ledger(&env);
         let primary_end = r.drawn_ledger.saturating_add(r.claim_window);
         if rank < r.slots {
             if now > primary_end {
-                return Err(PhaseError::RaffleClaimWindowClosed);
+                return Err(PhaseError::RaffleGateError);
             }
             r.primary_claimed += 1;
         } else {
             if now <= primary_end || now > primary_end.saturating_add(r.claim_window) {
-                return Err(PhaseError::RaffleClaimWindowClosed);
+                return Err(PhaseError::RaffleGateError);
             }
             if rank - r.slots >= r.slots - r.primary_claimed {
-                return Err(PhaseError::RaffleNotAWinner);
+                return Err(PhaseError::RaffleGateError);
             }
         }
         if env
@@ -2157,7 +2256,7 @@ impl PhaseProtocol {
         let mut r = load_raffle(&env, collection_id)?;
         let entry_key = DataKey::RaffleEntry(collection_id, entrant.clone());
         if env.storage().persistent().get::<DataKey, u32>(&entry_key) != Some(RAFFLE_ENTRY_ENTERED) {
-            return Err(PhaseError::RaffleRefundUnavailable);
+            return Err(PhaseError::RaffleGateError);
         }
         let now = current_ledger(&env);
         let eligible = match r.status {
@@ -2176,7 +2275,7 @@ impl PhaseProtocol {
             _ => false,
         };
         if !eligible {
-            return Err(PhaseError::RaffleRefundUnavailable);
+            return Err(PhaseError::RaffleGateError);
         }
 
         let token_address: Address = env
@@ -2231,6 +2330,273 @@ impl PhaseProtocol {
             .persistent()
             .get(&DataKey::RaffleEntry(collection_id, entrant))
             .unwrap_or(0)
+    }
+
+    /// Marca una colección como soulbound para nuevos mints (solo creador).
+    pub fn set_collection_soulbound(
+        env: Env,
+        creator: Address,
+        collection_id: u64,
+        soulbound: bool,
+    ) -> Result<(), PhaseError> {
+        creator.require_auth();
+        let settings: CollectionSettings = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Collection(collection_id))
+            .ok_or(PhaseError::InvalidCollection)?;
+        if settings.creator != creator {
+            return Err(PhaseError::NotAuthorized);
+        }
+        env.storage()
+            .persistent()
+            .set(&DataKey::CollectionSoulbound(collection_id), &soulbound);
+        env.events().publish(
+            (Symbol::new(&env, "collection_soulbound_set"), collection_id),
+            soulbound,
+        );
+        Ok(())
+    }
+
+    pub fn is_collection_soulbound(env: Env, collection_id: u64) -> bool {
+        env.storage()
+            .persistent()
+            .get(&DataKey::CollectionSoulbound(collection_id))
+            .unwrap_or(false)
+    }
+
+    /// Marca un token como soulbound (owner o admin puede bloquear; solo admin puede revertir).
+    pub fn set_soulbound(
+        env: Env,
+        caller: Address,
+        token_id: u64,
+        soulbound: bool,
+    ) -> Result<(), PhaseError> {
+        caller.require_auth();
+        let owner: Address = env
+            .storage()
+            .persistent()
+            .get(&DataKey::TokenOwner(token_id))
+            .ok_or(PhaseError::NftNotFound)?;
+        let admin_opt: Option<Address> = env.storage().instance().get(&symbol_short!("Admin"));
+        let is_admin = admin_opt.as_ref() == Some(&caller);
+
+        if soulbound {
+            if caller != owner && !is_admin {
+                return Err(PhaseError::NotAuthorized);
+            }
+            env.storage()
+                .persistent()
+                .set(&DataKey::Soulbound(token_id), &true);
+            env.storage()
+                .persistent()
+                .remove(&DataKey::NftApproval(token_id));
+        } else {
+            if !is_admin {
+                return Err(PhaseError::TokenSoulbound);
+            }
+            env.storage()
+                .persistent()
+                .set(&DataKey::Soulbound(token_id), &false);
+        }
+        env.events()
+            .publish((Symbol::new(&env, "soulbound_set"), token_id), soulbound);
+        Ok(())
+    }
+
+    pub fn is_soulbound(env: Env, token_id: u64) -> bool {
+        if env
+            .storage()
+            .persistent()
+            .get::<DataKey, Address>(&DataKey::TokenOwner(token_id))
+            .is_none()
+        {
+            return false;
+        }
+        is_soulbound_internal(&env, token_id)
+    }
+
+    /// Delegación temporal por `token_id` sin mover propiedad. Reutiliza `OperatorForAll`
+    /// y la convención SEP-50 de expiración (`0` = revocar, `< current_ledger` = `InvalidDelegation`).
+    pub fn delegate_token(
+        env: Env,
+        approver: Address,
+        delegate: Address,
+        token_id: u64,
+        live_until_ledger: u32,
+    ) -> Result<(), PhaseError> {
+        approver.require_auth();
+        let owner: Address = env
+            .storage()
+            .persistent()
+            .get(&DataKey::TokenOwner(token_id))
+            .ok_or(PhaseError::NftNotFound)?;
+        let can_delegate =
+            approver == owner || is_approved_for_all_valid(&env, owner.clone(), approver.clone());
+        if !can_delegate {
+            return Err(PhaseError::UnauthorizedApprover);
+        }
+        if delegate == owner {
+            return Err(PhaseError::InvalidDelegation);
+        }
+
+        if let Some(existing) = get_delegation_valid(&env, token_id) {
+            if existing.is_rental && (live_until_ledger != 0 || approver != existing.delegate) {
+                return Err(PhaseError::AlreadyDelegated);
+            }
+        }
+
+        if live_until_ledger == 0 {
+            env.storage()
+                .persistent()
+                .remove(&DataKey::Delegation(token_id));
+            env.events().publish(
+                (Symbol::new(&env, "delegation_revoked"), owner, token_id),
+                delegate,
+            );
+            return Ok(());
+        }
+
+        let current = current_ledger(&env);
+        if live_until_ledger < current
+            || live_until_ledger.saturating_sub(current) > MAX_DELEGATION_DURATION_LEDGERS
+        {
+            return Err(PhaseError::InvalidDelegation);
+        }
+
+        let record = TokenDelegation {
+            delegate: delegate.clone(),
+            live_until_ledger,
+            is_rental: false,
+            rental_amount: 0,
+        };
+        env.storage()
+            .persistent()
+            .set(&DataKey::Delegation(token_id), &record);
+        env.events().publish(
+            (Symbol::new(&env, "token_delegated"), owner, token_id),
+            (delegate, live_until_ledger),
+        );
+        Ok(())
+    }
+
+    /// Alquiler en Liq (`AuthorizedToken`) con delegación temporal y split determinista:
+    /// 5% tesorería, 5% creador (si collection_id > 0 y creador != owner), resto + dust al owner.
+    pub fn rent_token(
+        env: Env,
+        renter: Address,
+        token_id: u64,
+        live_until_ledger: u32,
+        amount: i128,
+    ) -> Result<(), PhaseError> {
+        renter.require_auth();
+        if amount <= 0 {
+            return Err(PhaseError::InvalidRentalAmount);
+        }
+        let current = current_ledger(&env);
+        if live_until_ledger == 0
+            || live_until_ledger < current
+            || live_until_ledger.saturating_sub(current) > MAX_DELEGATION_DURATION_LEDGERS
+        {
+            return Err(PhaseError::InvalidDelegation);
+        }
+        let owner: Address = env
+            .storage()
+            .persistent()
+            .get(&DataKey::TokenOwner(token_id))
+            .ok_or(PhaseError::NftNotFound)?;
+        if renter == owner {
+            return Err(PhaseError::RentalSelfDeal);
+        }
+        if get_delegation_valid(&env, token_id).is_some() {
+            return Err(PhaseError::AlreadyDelegated);
+        }
+
+        let token_address: Address = env
+            .storage()
+            .persistent()
+            .get(&DataKey::AuthorizedToken)
+            .expect("Contract not initialized");
+        let token_client = token::Client::new(&env, &token_address);
+        if token_client.balance(&renter) < amount {
+            return Err(PhaseError::InsufficientBalance);
+        }
+
+        let treasury: Address = env
+            .storage()
+            .persistent()
+            .get(&DataKey::ProtocolTreasury)
+            .expect("Treasury not set");
+        let collection_id: u64 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::TokenCollection(token_id))
+            .unwrap_or(0);
+
+        let treasury_share = rental_fee_share(amount, RENTAL_TREASURY_BP);
+        let mut creator_share: i128 = 0;
+        let mut creator_addr: Option<Address> = None;
+        if collection_id > 0 {
+            if let Some(settings) = env
+                .storage()
+                .persistent()
+                .get::<DataKey, CollectionSettings>(&DataKey::Collection(collection_id))
+            {
+                if settings.creator != owner {
+                    creator_share = rental_fee_share(amount, RENTAL_CREATOR_BP);
+                    creator_addr = Some(settings.creator);
+                }
+            }
+        }
+        // Dust rule: integer division remainder stays with the NFT owner.
+        let owner_share = amount - treasury_share - creator_share;
+
+        let contract_address = env.current_contract_address();
+        token_client.transfer(&renter, &contract_address, &amount);
+        if owner_share > 0 {
+            token_client.transfer(&contract_address, &owner, &owner_share);
+        }
+        if creator_share > 0 {
+            if let Some(ref creator) = creator_addr {
+                token_client.transfer(&contract_address, creator, &creator_share);
+            }
+        }
+        if treasury_share > 0 {
+            token_client.transfer(&contract_address, &treasury, &treasury_share);
+        }
+
+        let record = TokenDelegation {
+            delegate: renter.clone(),
+            live_until_ledger,
+            is_rental: true,
+            rental_amount: amount,
+        };
+        env.storage()
+            .persistent()
+            .set(&DataKey::Delegation(token_id), &record);
+        env.events().publish(
+            (Symbol::new(&env, "token_rented"), owner, token_id),
+            (renter, live_until_ledger, amount, owner_share, creator_share, treasury_share),
+        );
+        Ok(())
+    }
+
+    pub fn get_delegation(env: Env, token_id: u64) -> Option<TokenDelegation> {
+        get_delegation_valid(&env, token_id)
+    }
+
+    pub fn is_delegated(env: Env, token_id: u64, account: Address) -> bool {
+        get_delegation_valid(&env, token_id)
+            .map(|d| d.delegate == account)
+            .unwrap_or(false)
+    }
+
+    /// Titular efectivo de uso: el delegado vigente si existe, o `owner_of(token_id)`.
+    pub fn effective_holder(env: Env, token_id: u64) -> Address {
+        if let Some(d) = get_delegation_valid(&env, token_id) {
+            return d.delegate;
+        }
+        Self::owner_of(env, token_id as u32)
     }
 
     /// Spike 608: Exposes the pinned Soroban SDK / ABI version (`22000` for soroban-sdk 22.0.0)

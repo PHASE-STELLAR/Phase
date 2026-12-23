@@ -492,6 +492,8 @@ export const SECURITY_COUNTER_REGISTRY = {
   nft_verification_success: { surface: "market", reasons: NO_REASONS },
   nft_verification_not_found: { surface: "market", reasons: NO_REASONS },
   nft_verification_rpc_error: { surface: "market", reasons: NO_REASONS },
+  nft_soulbound_release_blocked: { surface: "custody", reasons: NO_REASONS },
+  nft_policy_unavailable: { surface: "market", reasons: NO_REASONS },
   custodian_release_total: { surface: "custody", reasons: CUSTODIAN_RELEASE_REASONS },
   custodian_release_success: { surface: "custody", reasons: NO_REASONS },
   custodian_release_forged: { surface: "custody", reasons: NO_REASONS },
