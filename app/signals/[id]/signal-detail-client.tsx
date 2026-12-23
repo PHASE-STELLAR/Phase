@@ -6,6 +6,7 @@ import { useWallet } from "@/components/wallet-provider"
 import { useLang } from "@/components/lang-context"
 import { WalletAvatar } from "@/components/wallet-avatar"
 import { signSignalPayload } from "@/lib/viewer-signature"
+import { useSignalCRDT } from "@/hooks/use-signal-crdt"
 import type { SignalReply } from "@/lib/signal-store"
 import { useSignalCRDT } from "./use-signal-crdt"
 
@@ -77,6 +78,10 @@ function timeAgo(ts: number): string {
 type Props = {
   signalId: string
   initialSignalVersion: number
+  initialBody: string
+  authorWallet: string
+  collaborationEnabled: boolean
+  websocketUrl: string
   initialReplies: SignalReply[]
 }
 
@@ -89,12 +94,21 @@ type PostReplyResponse = {
 export function SignalDetailClient({
   signalId,
   initialSignalVersion,
+  initialBody,
+  authorWallet,
+  collaborationEnabled,
+  websocketUrl,
   initialReplies,
 }: Props) {
   const { address } = useWallet()
   const { lang } = useLang()
   const router = useRouter()
   const t = copy[lang] ?? copy.en
+  const collaboration = useSignalCRDT(
+    `signal:${signalId}`,
+    collaborationEnabled ? websocketUrl : "",
+    initialBody,
+  )
 
   const [replies, setReplies] = useState<SignalReply[]>(initialReplies)
   const [signalVersion, setSignalVersion] = useState(initialSignalVersion)
@@ -102,6 +116,10 @@ export function SignalDetailClient({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [conflict, setConflict] = useState(false)
+  const [publishedBody, setPublishedBody] = useState(initialBody)
+  const [publishedVersion, setPublishedVersion] = useState(initialSignalVersion)
+  const [publishing, setPublishing] = useState(false)
+  const [publishMessage, setPublishMessage] = useState<string | null>(null)
 
   // phase-141: collaborative lore draft. The hook is inert while the flag is off,
   // so the panel below and the Yjs dependency are both absent by default.

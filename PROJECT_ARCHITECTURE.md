@@ -141,6 +141,10 @@ Owns:
 - Testnet-only assumptions must be explicit in docs and code comments.
 - Any privileged operation must validate input shape and origin intent.
 
+## 10) Signal collaboration spike
+
+The experimental signal collaboration prototype is isolated from production routes and data in the `phase_signal_spike` PostgreSQL schema. Its `/api/spike/signals/*` routes are disabled unless an explicit local-only flag is enabled; the production JSON/SQLite signal paths are unchanged. PostgreSQL CAS publication and Yjs editing are evaluated as separate layers: the former protects published versions, while Yjs merges concurrent drafts. The Next.js app does not host the required WebSocket service. See [docs/signal-collaboration-spike.md](docs/signal-collaboration-spike.md) for benchmark instructions, migration guardrails, and exit criteria.
+
 ## 9a) Signal & reply authorship proof (SEP-53)
 
 Community signals and replies now carry a Verifiable Ed25519 proof of wallet

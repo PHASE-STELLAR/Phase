@@ -212,6 +212,10 @@ export default async function SignalDetailPage({ params }: Props) {
         <SignalDetailClient
           signalId={id}
           initialSignalVersion={signal.version}
+          initialBody={signal.body}
+          authorWallet={signal.author_wallet}
+          collaborationEnabled={process.env.NODE_ENV !== "production" && process.env.SIGNAL_SPIKE_API_ENABLED === "true"}
+          websocketUrl={process.env.NEXT_PUBLIC_SIGNAL_WEBSOCKET_URL ?? ""}
           initialReplies={replies}
         />
       </div>

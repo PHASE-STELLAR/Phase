@@ -331,6 +331,10 @@ to the in-flight store object rather than re-entering through
 replacement remove the lost update within one process; they do not reconcile
 state across serverless instances.
 
+### 5.4 Signal collaboration spike (experimental)
+
+An isolated prototype for PostgreSQL CAS and Yjs collaborative drafts is documented in [signal-collaboration-spike.md](./signal-collaboration-spike.md). Its tables use a separate `phase_signal_spike` schema and its API is disabled unless `SIGNAL_SPIKE_API_ENABLED=true`. Existing signal routes are not migrated or redirected. The spike requires a separately deployed authenticated WebSocket service; no realtime service or production data cutover is included.
+
 ---
 
 ## 6. On-chain Integration
