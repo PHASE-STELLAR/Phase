@@ -5,6 +5,8 @@ import { REQUIRED_AMOUNT } from "@/lib/phase-protocol"
 import { isSettlementUsed } from "@/lib/settlement-store"
 import { resolveForgeRequiredAmountStroops } from "@/lib/experiments"
 import { isDecimalAmountParsingEnabled, meetsRequiredStroops } from "@/lib/decimal-amount"
+import { quarantineX402Attempt } from "@/lib/x402-quarantine"
+import { verifyX402Authorization, type X402AuthorizationInput } from "@/lib/x402-service"
 
 export const dynamic = 'force-dynamic'
 
@@ -37,6 +39,7 @@ function isMaisonedPayment(payload: LocalX402Token | null, requiredStroops: stri
 }
 
 export async function POST(request: NextRequest) {
+  if (isFeatureEnabled("phase-373")) return verifyFacilitatedX402(request)
   if (isFeatureEnabled("phase-176") && process.env.PHASE_KYC_MODE === "live") {
     return NextResponse.json({ code: "DEMO_SHIM_FORBIDDEN" }, { status: 503 })
   }
@@ -77,4 +80,22 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 })
   }
+}
+
+async function quarantine(reason: Parameters<typeof quarantineX402Attempt>[0], payload: unknown): Promise<void> {
+  try { await quarantineX402Attempt(reason, payload) } catch { /* quarantine failure never changes the reject decision */ }
+}
+
+async function verifyFacilitatedX402(request: NextRequest): Promise<NextResponse> {
+  let body: X402AuthorizationInput
+  try { body = await request.json() as X402AuthorizationInput } catch {
+    await quarantine("malformed_envelope", null)
+    return NextResponse.json({ verified: false, settled: false, code: "MALFORMED_ENVELOPE" }, { status: 400 })
+  }
+  const result = await verifyX402Authorization(body, request.nextUrl.origin)
+  if (!result.ok) {
+    await quarantine(result.reason, body)
+    return NextResponse.json({ verified: false, settled: false, code: result.reason.toUpperCase(), txHash: result.txHash }, { status: result.status })
+  }
+  return NextResponse.json({ verified: true, settled: false, state: result.state, invoiceId: result.invoice.invoiceId, expiresAt: result.invoice.expiresAt }, { status: 200 })
 }

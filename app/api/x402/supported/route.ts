@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { REQUIRED_AMOUNT, tokenContractIdForServer } from "@/lib/phase-protocol"
+import { isFeatureEnabled } from "@/lib/feature-flags"
 
 export const dynamic = 'force-dynamic'
 
@@ -15,6 +16,7 @@ function facilitatorUrl(request: NextRequest): string {
 
 export async function GET(request: NextRequest) {
   const facilitator = facilitatorUrl(request)
+  const facilitatorV1Enabled = isFeatureEnabled("phase-373") && isFeatureEnabled("phase-374")
   return NextResponse.json({
     protocol: "x402",
     version: "2",
@@ -25,6 +27,8 @@ export async function GET(request: NextRequest) {
       settle: `${facilitator}/settle`,
       supported: `${facilitator}/supported`,
     },
+    schemes: facilitatorV1Enabled ? [{ scheme: "exact", network: "stellar-testnet", maxTimeoutSeconds: 600, asset: PHASE_LIQ_TOKEN_CONTRACT }] : [],
+    capabilities: facilitatorV1Enabled ? ["canonical-invoice-v1", "ed25519-facilitator-auth", "replay-safe-settlement"] : [],
     assets: [
       {
         token_contract: PHASE_LIQ_TOKEN_CONTRACT,

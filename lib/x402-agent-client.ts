@@ -195,11 +195,10 @@ export async function settleX402Challenge(
  * `settle` contract call. Accepts numeric strings, `forge_<epoch>`, and
  * `inv_<epoch>` formats; falls back to 0 if unparseable.
  */
-function parseInvoiceId(invoice: string): number {
-  if (!invoice) return 0
-  const stripped = invoice.replace(/^(forge_|inv_)/i, "")
-  const n = parseInt(stripped, 10)
-  if (!Number.isFinite(n) || n < 0) return 0
-  // Clamp to u32 range.
-  return n >>> 0
+export function parseInvoiceId(invoice: string): number {
+  const match = /^(?:forge_|inv_)?([1-9][0-9]*)$/.exec(invoice)
+  if (!match) throw new Error("Invalid x402 invoice identifier")
+  const value = BigInt(match[1]!)
+  if (value > 0xffff_ffffn) throw new Error("x402 invoice identifier exceeds u32")
+  return Number(value)
 }
